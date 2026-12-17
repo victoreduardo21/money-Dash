@@ -7,7 +7,7 @@ import { SwitchHorizontalIcon } from './icons/SwitchHorizontalIcon';
 import { TrendingUpIcon } from './icons/TrendingUpIcon';
 import { CalendarIcon } from './icons/CalendarIcon';
 import { ChartPieIcon } from './icons/ChartPieIcon';
-import { Sparkles, CreditCard, RefreshCw, Smartphone, Download, MessageCircle, Target, ShoppingCart } from 'lucide-react';
+import { Sparkles, CreditCard, RefreshCw, Smartphone, Download, MessageCircle, Target, ShoppingCart, Calculator } from 'lucide-react';
 import { WhatsAppIcon } from './icons/WhatsAppIcon';
 import { Page, User, Language } from '../types';
 import { useTranslation } from '../translations';
@@ -105,6 +105,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                         <NavLink icon={<CreditCard className="h-5 w-5" />} active={activePage === 'Créditos'} onClick={() => handleNavClick('Créditos')}>{t('credits')}</NavLink>
                         <NavLink icon={<RefreshCw className="h-5 w-5" />} active={activePage === 'Assinaturas'} onClick={() => handleNavClick('Assinaturas')}>{t('subscriptions')}</NavLink>
                         <NavLink icon={<ShoppingCart className="h-5 w-5" />} active={activePage === 'Lista de Desejos'} onClick={() => handleNavClick('Lista de Desejos')}>{t('wishlist')}</NavLink>
+                        <NavLink icon={<Calculator className="h-5 w-5" />} active={activePage === 'Salário & Custos'} onClick={() => handleNavClick('Salário & Custos')}>{t('salaryBudget')}</NavLink>
                         
                         {!isFreePlan && (
                             <>

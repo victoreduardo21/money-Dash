@@ -174,7 +174,9 @@ export const translations = {
     savedSuccess: 'Valor guardado com sucesso!',
     goalCompleted: 'Meta Concluída!',
     wishlist: 'Lista de Desejos',
-    wishlistDesc: 'Anote o que você quer comprar no futuro, acompanhe o valor total do carrinho e marque como conquistado quando comprar.'
+    wishlistDesc: 'Anote o que você quer comprar no futuro, acompanhe o valor total do carrinho e marque como conquistado quando comprar.',
+    salaryBudget: 'Salário & Custos',
+    salaryBudgetDesc: 'Informe quanto ganha no mês, adicione seus custos mensais e veja quanto sobra no final.'
   },
   'en-US': {
     dashboard: 'Dashboard',
@@ -349,7 +351,9 @@ export const translations = {
     savedSuccess: 'Amount saved successfully!',
     goalCompleted: 'Goal Completed!',
     wishlist: 'Shopping Wishlist',
-    wishlistDesc: 'Track future purchases like a shopping cart, see the total cost, and mark items as conquered once bought.'
+    wishlistDesc: 'Track future purchases like a shopping cart, see the total cost, and mark items as conquered once bought.',
+    salaryBudget: 'Salary & Costs',
+    salaryBudgetDesc: 'Set your monthly salary, add up your monthly costs, and see how much is left at the end of the month.'
   }
 };
 

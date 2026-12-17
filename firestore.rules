@@ -133,6 +133,15 @@ service cloud.firestore {
              data.userId == request.auth.uid;
     }
 
+    function isValidMonthlyBudget(data) {
+      return data.keys().hasAll(['currency', 'salary', 'userId']) &&
+             data.currency in ['BRL', 'USD'] &&
+             data.salary is number && data.salary >= 0 &&
+             (data.get('extraIncomes', null) == null || (data.get('extraIncomes', null) is list && data.get('extraIncomes', null).size() <= 200)) &&
+             (data.get('expenses', null) == null || (data.get('expenses', null) is list && data.get('expenses', null).size() <= 200)) &&
+             data.userId == request.auth.uid;
+    }
+
     // ===============================================================
     // Rules
     // ===============================================================
@@ -211,6 +220,13 @@ service cloud.firestore {
       allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
       allow create: if isAuthenticated() && isValidWishlistItem(request.resource.data);
       allow update: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin()) && isValidWishlistItem(request.resource.data);
+      allow delete: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+    }
+
+    match /monthly_budgets/{budgetId} {
+      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isAuthenticated() && isValidMonthlyBudget(request.resource.data);
+      allow update: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin()) && isValidMonthlyBudget(request.resource.data);
       allow delete: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
     }
   }

@@ -147,6 +147,20 @@
         "updatedAt": { "type": "string" }
       },
       "required": ["name", "price", "currency", "status", "userId"]
+    },
+    "MonthlyBudget": {
+      "title": "MonthlyBudget",
+      "description": "User monthly salary and itemized monthly costs calculator",
+      "type": "object",
+      "properties": {
+        "currency": { "type": "string", "enum": ["BRL", "USD"] },
+        "salary": { "type": "number" },
+        "extraIncomes": { "type": "array" },
+        "expenses": { "type": "array" },
+        "userId": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["currency", "salary", "userId"]
     }
   },
   "firestore": {
@@ -189,6 +203,10 @@
     "/wishlist/{itemId}": {
       "schema": "WishlistItem",
       "description": "Shopping wishlist items for future purchases"
+    },
+    "/monthly_budgets/{budgetId}": {
+      "schema": "MonthlyBudget",
+      "description": "Monthly salary and fixed/variable cost plans per user and currency"
     }
   }
 }

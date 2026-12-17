@@ -1,5 +1,5 @@
 
-export type Page = 'Dashboard' | 'Transações' | 'Investimentos' | 'Metas' | 'Agenda' | 'Insights' | 'Configurações' | 'Relatórios' | 'Admin' | 'Créditos' | 'Assinaturas' | 'Lista de Desejos';
+export type Page = 'Dashboard' | 'Transações' | 'Investimentos' | 'Metas' | 'Agenda' | 'Insights' | 'Configurações' | 'Relatórios' | 'Admin' | 'Créditos' | 'Assinaturas' | 'Lista de Desejos' | 'Salário & Custos';
 export type Theme = 'light' | 'dark';
 export type Plan = 'FREE' | 'PRO' | 'VIP';
 export type BillingCycle = 'MONTHLY' | 'ANNUAL';
@@ -197,3 +197,20 @@ export interface WishlistItem {
   updatedAt?: string;
 }
 
+export interface MonthlyBudgetItem {
+  id: string;
+  name: string;
+  amount: number;
+  category: string;
+  enabled: boolean;
+}
+
+export interface MonthlyBudget {
+  id: string;
+  userId?: string;
+  currency: Currency;
+  salary: number;
+  extraIncomes: MonthlyBudgetItem[];
+  expenses: MonthlyBudgetItem[];
+  updatedAt?: string;
+}

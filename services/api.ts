@@ -1,5 +1,5 @@
 
-import { User, PersonalTransaction, Investment, CalendarEvent, Plan, BillingCycle, Language, CreditCard, CreditTransaction, Subscription, SystemNotification, Goal, Currency, WishlistItem } from '../types';
+import { User, PersonalTransaction, Investment, CalendarEvent, Plan, BillingCycle, Language, CreditCard, CreditTransaction, Subscription, SystemNotification, Goal, Currency, WishlistItem, MonthlyBudget, MonthlyBudgetItem } from '../types';
 import { db, auth } from './firebase';
 import { 
     collection, 
@@ -695,6 +695,55 @@ export const api = {
             return { error: false };
         } catch (error) {
             handleFirestoreError(error, OperationType.DELETE, `wishlist/${id}`);
+            return { error: true };
+        }
+    },
+    getMonthlyBudgets: async (token: string): Promise<MonthlyBudget[]> => {
+        const uid = token || auth.currentUser?.uid;
+        if (!uid) return [];
+        try {
+            const q = query(collection(db, 'monthly_budgets'), where('userId', '==', uid));
+            const snap = await getDocs(q);
+            const list = snap.docs.map(d => ({ ...d.data(), id: d.id } as MonthlyBudget));
+            localStorage.setItem(`cached_monthly_budgets_${uid}`, JSON.stringify(list));
+            return list;
+        } catch (error) {
+            handleFirestoreError(error, OperationType.LIST, 'monthly_budgets');
+            return [];
+        }
+    },
+    saveMonthlyBudget: async (budget: Omit<MonthlyBudget, 'id'> & { id?: string }, token: string) => {
+        const uid = token || auth.currentUser?.uid;
+        if (!uid) throw new Error("Unauthorized");
+        const currency: Currency = (budget.currency || 'BRL').toUpperCase() === 'USD' ? 'USD' : 'BRL';
+        const docId = budget.id && !budget.id.startsWith('local_') ? budget.id : `${uid}_${currency}`;
+
+        const sanitizeItems = (arr: MonthlyBudgetItem[] | undefined): MonthlyBudgetItem[] =>
+            Array.isArray(arr)
+                ? arr.slice(0, 200).map((item, idx) => ({
+                    id: String(item.id || `item_${idx}_${Date.now()}`),
+                    name: String(item.name || '').trim().slice(0, 120),
+                    amount: Math.max(0, Number(item.amount) || 0),
+                    category: String(item.category || 'Outros').trim().slice(0, 80),
+                    enabled: item.enabled !== false,
+                })).filter(i => i.name.length > 0)
+                : [];
+
+        const payload = cleanFirestoreData({
+            currency,
+            salary: Math.max(0, Number(budget.salary) || 0),
+            extraIncomes: sanitizeItems(budget.extraIncomes),
+            expenses: sanitizeItems(budget.expenses),
+            userId: uid,
+            updatedAt: new Date().toISOString(),
+        });
+
+        try {
+            await setDoc(doc(db, 'monthly_budgets', docId), payload, { merge: true });
+            const saved: MonthlyBudget = { ...payload, id: docId };
+            return { error: false, id: docId, budget: saved };
+        } catch (error) {
+            handleFirestoreError(error, OperationType.WRITE, `monthly_budgets/${docId}`);
             return { error: true };
         }
     }

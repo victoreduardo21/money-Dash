@@ -18,7 +18,7 @@ import LandingPage from './pages/LandingPage';
 import TransactionModal from './components/TransactionModal';
 import TransferModal from './components/TransferModal';
 import PlanSelectionModal from './components/PlanSelectionModal';
-import { PersonalTransaction, Investment, User, Page, Theme, CalendarEvent, Plan, BillingCycle, TransactionType, Language, Currency, CreditCard, CreditTransaction, AiConversation, Subscription, SystemNotification, Goal, WishlistItem } from './types';
+import { PersonalTransaction, Investment, User, Page, Theme, CalendarEvent, Plan, BillingCycle, TransactionType, Language, Currency, CreditCard, CreditTransaction, AiConversation, Subscription, SystemNotification, Goal, WishlistItem, MonthlyBudget } from './types';
 import { api } from './services/api';
 import { auth, db, handleFirestoreError, OperationType } from './services/firebase';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
@@ -31,6 +31,7 @@ import { translations } from './translations';
 import Credits from './pages/Credits';
 import Subscriptions from './pages/Subscriptions';
 import Wishlist from './pages/Wishlist';
+import SalaryBudget from './pages/SalaryBudget';
 
 const App: React.FC = () => {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
@@ -43,6 +44,7 @@ const App: React.FC = () => {
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [goals, setGoals] = useState<Goal[]>([]);
   const [wishlistItems, setWishlistItems] = useState<WishlistItem[]>([]);
+  const [monthlyBudgets, setMonthlyBudgets] = useState<MonthlyBudget[]>([]);
   const [systemNotifications, setSystemNotifications] = useState<SystemNotification[]>([]);
   const [aiConversation, setAiConversation] = useState<AiConversation | null>(null);
   const [theme, setTheme] = useState<Theme>(() => (localStorage.getItem('theme') as Theme) || 'light');
@@ -147,6 +149,7 @@ const App: React.FC = () => {
         setCreditTransactions([]);
         setSubscriptions([]);
         setWishlistItems([]);
+        setMonthlyBudgets([]);
         setSystemNotifications([]);
       }
       setIsAuthReady(true);
@@ -167,6 +170,7 @@ const App: React.FC = () => {
             setCreditCards([]);
             setCreditTransactions([]);
             setWishlistItems([]);
+            setMonthlyBudgets([]);
             setSystemNotifications([]);
         }
         return;
@@ -337,6 +341,21 @@ const App: React.FC = () => {
       handleFirestoreError(error, OperationType.LIST, 'wishlist');
     });
 
+    const qBudgets = query(collection(db, 'monthly_budgets'), where('userId', '==', token));
+    const unsubBudgets = onSnapshot(qBudgets, (snap) => {
+      const list = snap.docs.map(d => ({
+        ...d.data(),
+        id: d.id,
+        salary: Number(d.data().salary) || 0,
+        currency: ((d.data().currency || 'BRL').toUpperCase() === 'USD' ? 'USD' : 'BRL') as Currency,
+        extraIncomes: Array.isArray(d.data().extraIncomes) ? d.data().extraIncomes : [],
+        expenses: Array.isArray(d.data().expenses) ? d.data().expenses : [],
+      } as MonthlyBudget));
+      setMonthlyBudgets(list);
+    }, (error) => {
+      handleFirestoreError(error, OperationType.LIST, 'monthly_budgets');
+    });
+
     const unsubAI = onSnapshot(doc(db, 'ai_conversations', token), (snap) => {
       if (snap.exists()) {
         setAiConversation({ ...snap.data(), id: snap.id } as AiConversation);
@@ -356,6 +375,7 @@ const App: React.FC = () => {
       unsubSub();
       unsubGoals();
       unsubWishlist();
+      unsubBudgets();
       unsubAI();
       unsubNotif();
     };
@@ -856,6 +876,25 @@ const App: React.FC = () => {
     }
   };
 
+  const handleSaveMonthlyBudget = async (budgetData: Omit<MonthlyBudget, 'id'> & { id?: string }) => {
+    try {
+      const res = await api.saveMonthlyBudget(budgetData, token || '');
+      if (res && !res.error && res.budget) {
+        setMonthlyBudgets(prev => {
+          const filtered = prev.filter(b => b.id !== res.budget!.id && b.currency !== res.budget!.currency);
+          return [...filtered, res.budget!];
+        });
+      }
+    } catch (err) {
+      console.error(err);
+      setToast({
+        id: Date.now().toString(),
+        message: language === 'pt-BR' ? 'Erro ao salvar orçamento do mês.' : 'Error saving monthly budget.',
+        type: 'error'
+      });
+    }
+  };
+
   if (!isAuthReady) return (
       <div className="flex items-center justify-center h-screen bg-slate-900">
           <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-blue-500"></div>
@@ -1000,6 +1039,16 @@ const App: React.FC = () => {
                 onDeleteItem={handleDeleteWishlistItem}
                 onTogglePurchased={handleToggleWishlistPurchased}
                 onRecordExpense={handleRecordWishlistExpense}
+                language={language}
+                selectedCurrency={selectedCurrency}
+                onCurrencyChange={setSelectedCurrency}
+              />
+            )}
+            {activePage === 'Salário & Custos' && (
+              <SalaryBudget
+                budgets={monthlyBudgets}
+                subscriptions={subscriptions}
+                onSaveBudget={handleSaveMonthlyBudget}
                 language={language}
                 selectedCurrency={selectedCurrency}
                 onCurrencyChange={setSelectedCurrency}
