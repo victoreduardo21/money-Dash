@@ -155,11 +155,22 @@ const Settings: React.FC<SettingsProps> = ({
     } else if (Notification.permission === 'denied') {
       setPushNotificationEnabled(false);
       setPushEnabled(false);
+      const inIframe = (() => {
+        try {
+          return window.self !== window.top;
+        } catch {
+          return true;
+        }
+      })();
       setPushFeedback({
         type: 'err',
-        text: isPT
-          ? 'Permissão bloqueada no navegador. Libere nas configurações do site para ativar.'
-          : 'Notifications are blocked. Allow them in your browser site settings.',
+        text: inIframe
+          ? (isPT
+              ? 'O preview incorporado bloqueia notificações do navegador. Abra o app em uma aba própria ou instale como aplicativo (PWA) no celular/PC para ativar os alertas push.'
+              : 'The embedded preview blocks browser notifications. Open the app in its own tab or install the PWA to enable push alerts.')
+          : (isPT
+              ? 'Permissão bloqueada neste navegador. Clique no ícone de cadeado ao lado do endereço do site, altere "Notificações" para "Permitir" e recarregue a página.'
+              : 'Permission blocked in this browser. Click the padlock icon in the address bar, set Notifications to Allow, and reload.'),
       });
     } else {
       const nextVal = !pushEnabled;
@@ -215,8 +226,27 @@ const Settings: React.FC<SettingsProps> = ({
     }
   };
 
+  const safeParseJsonResponse = async (res: Response) => {
+    const raw = await res.text();
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  };
+
   const handleSendEmailToken = async () => {
     setEmailFeedback(null);
+    if (smtpStatus && !smtpStatus.configured) {
+      setEmailFeedback({
+        type: 'err',
+        text: isPT
+          ? `SMTP ainda não está configurado no servidor (faltam: ${(smtpStatus.missingEnvVars || ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASS']).join(', ')}).`
+          : 'SMTP is not configured on the server yet.',
+      });
+      return;
+    }
     setEmailBusy(true);
     try {
       const res = await fetch('/api/email/send-verification', {
@@ -229,9 +259,12 @@ const Settings: React.FC<SettingsProps> = ({
           language,
         }),
       });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        setEmailFeedback({ type: 'err', text: data.error || (isPT ? 'Erro ao enviar código.' : 'Failed to send code.') });
+      const data = await safeParseJsonResponse(res);
+      if (!res.ok || !data?.success) {
+        setEmailFeedback({
+          type: 'err',
+          text: data?.error || (isPT ? `Erro ao enviar código (HTTP ${res.status}).` : `Failed to send code (HTTP ${res.status}).`),
+        });
         return;
       }
       setEmailTokenSent(true);
@@ -260,9 +293,9 @@ const Settings: React.FC<SettingsProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: currentUser.email, code: cleanCode, language }),
       });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        setEmailFeedback({ type: 'err', text: data.error || (isPT ? 'Código inválido.' : 'Invalid code.') });
+      const data = await safeParseJsonResponse(res);
+      if (!res.ok || !data?.success) {
+        setEmailFeedback({ type: 'err', text: data?.error || (isPT ? 'Código inválido.' : 'Invalid code.') });
         return;
       }
       if (auth.currentUser) {
@@ -317,6 +350,15 @@ const Settings: React.FC<SettingsProps> = ({
 
   const handleSendTestEmail = async () => {
     setEmailFeedback(null);
+    if (smtpStatus && !smtpStatus.configured) {
+      setEmailFeedback({
+        type: 'err',
+        text: isPT
+          ? `SMTP ainda não está configurado no servidor (faltam: ${(smtpStatus.missingEnvVars || ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASS']).join(', ')}). Adicione essas variáveis nas configurações/Secrets do servidor e reinicie o app.`
+          : 'SMTP is not configured on the server yet. Add the environment variables and restart the app.',
+      });
+      return;
+    }
     setEmailBusy(true);
     try {
       const res = await fetch('/api/email/test', {
@@ -324,9 +366,12 @@ const Settings: React.FC<SettingsProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: currentUser.email, name: currentUser.name, language }),
       });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        setEmailFeedback({ type: 'err', text: data.error || (isPT ? 'Falha no envio de teste.' : 'Test send failed.') });
+      const data = await safeParseJsonResponse(res);
+      if (!res.ok || !data?.success) {
+        setEmailFeedback({
+          type: 'err',
+          text: data?.error || (isPT ? `Falha no envio de teste (HTTP ${res.status}).` : `Test send failed (HTTP ${res.status}).`),
+        });
         return;
       }
       setEmailFeedback({

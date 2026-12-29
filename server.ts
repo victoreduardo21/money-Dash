@@ -1,6 +1,7 @@
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
 import path from 'path';
+import fs from 'fs';
 import { fileURLToPath } from 'url';
 import crypto from 'crypto';
 import nodemailer from 'nodemailer';
@@ -8,6 +9,32 @@ import { PluggyClient } from 'pluggy-sdk';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+// Load local .env / .env.local if present without overriding existing environment variables
+for (const envFile of ['.env.local', '.env']) {
+  const envPath = path.join(__dirname, envFile);
+  if (fs.existsSync(envPath)) {
+    try {
+      const content = fs.readFileSync(envPath, 'utf8');
+      for (const rawLine of content.split(/\r?\n/)) {
+        const line = rawLine.trim();
+        if (!line || line.startsWith('#')) continue;
+        const eqIdx = line.indexOf('=');
+        if (eqIdx <= 0) continue;
+        const key = line.slice(0, eqIdx).trim();
+        let val = line.slice(eqIdx + 1).trim();
+        if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+          val = val.slice(1, -1);
+        }
+        if (process.env[key] === undefined) {
+          process.env[key] = val;
+        }
+      }
+    } catch {
+      // ignore unreadable .env file
+    }
+  }
+}
 
 const app = express();
 app.use(express.json());
@@ -407,15 +434,60 @@ interface VerificationRecord {
 const verificationStore = new Map<string, VerificationRecord>();
 const emailRateLimitStore = new Map<string, number[]>();
 
+function stripOuterQuotes(value: string): string {
+  let clean = value.trim();
+  while (
+    (clean.startsWith('"') && clean.endsWith('"')) ||
+    (clean.startsWith("'") && clean.endsWith("'"))
+  ) {
+    clean = clean.slice(1, -1).trim();
+  }
+  return clean;
+}
+
+function parseMailFrom(
+  rawFrom: string,
+  fallbackUser: string
+): { display: string; sender: string | { name: string; address: string } } {
+  const cleaned = stripOuterQuotes(rawFrom).replace(/\\"/g, '"').trim();
+  const angleMatch = cleaned.match(/^(.*?)<\s*([^<>]+?)\s*>$/);
+
+  if (angleMatch) {
+    const name = stripOuterQuotes(angleMatch[1]).trim();
+    const address = stripOuterQuotes(angleMatch[2]).trim();
+    if (EMAIL_REGEX.test(address)) {
+      return {
+        display: name ? `${name} <${address}>` : address,
+        sender: name ? { name, address } : address,
+      };
+    }
+  }
+
+  if (EMAIL_REGEX.test(cleaned)) {
+    return { display: cleaned, sender: cleaned };
+  }
+
+  if (EMAIL_REGEX.test(fallbackUser)) {
+    return {
+      display: `Money Dashs <${fallbackUser}>`,
+      sender: { name: 'Money Dashs', address: fallbackUser },
+    };
+  }
+
+  return { display: cleaned, sender: cleaned };
+}
+
 function getSmtpConfig() {
-  const host = (process.env.SMTP_HOST || '').trim();
-  const port = parseInt(process.env.SMTP_PORT || '465', 10);
-  const secure = process.env.SMTP_SECURE
-    ? process.env.SMTP_SECURE.toLowerCase() === 'true'
+  const host = stripOuterQuotes(process.env.SMTP_HOST || '');
+  const port = parseInt(stripOuterQuotes(process.env.SMTP_PORT || '465'), 10);
+  const secureEnv = stripOuterQuotes(process.env.SMTP_SECURE || '');
+  const secure = secureEnv
+    ? secureEnv.toLowerCase() === 'true'
     : port === 465;
-  const user = (process.env.SMTP_USER || '').trim();
-  const pass = process.env.SMTP_PASS || '';
-  const from = (process.env.SMTP_FROM || (user ? `"Money Dashs" <${user}>` : '')).trim();
+  const user = stripOuterQuotes(process.env.SMTP_USER || '');
+  const pass = stripOuterQuotes(process.env.SMTP_PASS || '');
+  const rawFrom = process.env.SMTP_FROM || (user ? `Money Dashs <${user}>` : '');
+  const parsedFrom = parseMailFrom(rawFrom, user);
 
   const missing: string[] = [];
   if (!host) missing.push('SMTP_HOST');
@@ -429,7 +501,8 @@ function getSmtpConfig() {
     secure,
     user,
     pass,
-    from,
+    from: parsedFrom.display,
+    fromSender: parsedFrom.sender,
     missing,
   };
 }
@@ -450,7 +523,7 @@ function createMailTransporter() {
       greetingTimeout: 10000,
       socketTimeout: 15000,
     }),
-    from: cfg.from,
+    from: cfg.fromSender,
   };
 }
 
@@ -586,7 +659,7 @@ app.post('/api/email/send-verification', async (req, res) => {
 
     const mail = createMailTransporter();
     if (!mail) {
-      return res.status(503).json({
+      return res.status(400).json({
         success: false,
         configured: false,
         error: isPT
@@ -747,7 +820,7 @@ app.post('/api/email/send-bill-alert', async (req, res) => {
 
     const mail = createMailTransporter();
     if (!mail) {
-      return res.status(503).json({
+      return res.status(400).json({
         success: false,
         configured: false,
         error: isPT ? 'SMTP não configurado no servidor.' : 'SMTP is not configured on the server.',
@@ -856,7 +929,7 @@ app.post('/api/email/test', async (req, res) => {
 
     const mail = createMailTransporter();
     if (!mail) {
-      return res.status(503).json({
+      return res.status(400).json({
         success: false,
         configured: false,
         error: isPT
