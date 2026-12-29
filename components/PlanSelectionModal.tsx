@@ -108,7 +108,7 @@ const PlanSelectionModal: React.FC<PlanSelectionModalProps> = ({ isOpen, onClose
                             )}
 
                             <ul className="space-y-3 text-sm text-gray-600 mt-4 flex-grow">
-                                <li className="flex items-center gap-2"><CheckCircleIcon className="w-4 h-4 text-green-500 flex-shrink-0" /> <span>Tudo do plano Grátis</span></li>
+                                <li className="flex items-center gap-2"><CheckCircleIcon className="w-4 h-4 text-green-500 flex-shrink-0" /> <span>Controle completo de fluxo de caixa e metas</span></li>
                                 <li className="flex items-center gap-2"><CheckCircleIcon className="w-4 h-4 text-green-500 flex-shrink-0" /> <span>Gestão de Investimentos</span></li>
                                 <li className="flex items-center gap-2"><CheckCircleIcon className="w-4 h-4 text-green-500 flex-shrink-0" /> <span>Agenda Financeira</span></li>
                                 <li className="flex items-center gap-2"><CheckCircleIcon className="w-4 h-4 text-green-500 flex-shrink-0" /> <span>Relatórios Avançados</span></li>

@@ -20,7 +20,7 @@ export const aiService = {
       
       DADOS DO USUÁRIO:
       - Nome: ${currentUser?.name || 'Usuário'}
-      - Plano: ${currentUser?.plan || 'FREE'}
+      - Plano: ${currentUser?.plan === 'VIP' ? 'VIP' : 'PRO'}
       - Limite de Cheque Especial: ${currentUser?.overdraftLimit || 0}
       
       DADOS FINANCEIROS:
@@ -85,7 +85,7 @@ export const aiService = {
       CONTEXTO DO USUÁRIO:
       - Nome: ${currentUser?.name || "Usuário"}
       - Limite Cheque Especial: ${currentUser?.overdraftLimit || 0}
-      - Plano: ${currentUser?.plan || 'FREE'}
+      - Plano: ${currentUser?.plan === 'VIP' ? 'VIP' : 'PRO'}
       
       DADOS FINANCEIROS:
       - Transações: ${JSON.stringify(transactions.map(t => ({ d: t.description, v: t.amount, t: t.type })))}

@@ -43,14 +43,13 @@ const CreateUserModal: React.FC<CreateUserModalProps> = ({ isOpen, onClose, onCr
         }
 
         setIsLoading(true);
-        // Enviamos 'plan: FREE' para satisfazer a interface User
         const result = await onCreate({ 
             name, 
             email, 
             password, 
             phone, 
             cpf,
-            plan: 'FREE' 
+            plan: 'PRO' 
         });
         setIsLoading(false);
 

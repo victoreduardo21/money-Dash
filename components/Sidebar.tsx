@@ -59,8 +59,6 @@ const Sidebar: React.FC<SidebarProps> = ({
     
     // Mudança crítica: lg:relative em vez de md:relative para garantir que em telas médias (tablets) ela ainda seja overlay
     const sidebarClasses = `fixed inset-y-0 left-0 z-[60] w-64 bg-[#020617] border-r border-gray-800 shadow-2xl transform transition-transform duration-300 ease-in-out lg:relative lg:translate-x-0 flex flex-col ${isOpen ? 'translate-x-0' : '-translate-x-full'}`;
-    
-    const isFreePlan = currentUser?.plan === 'FREE';
 
     const handleNavClick = (page: Page) => {
         setActivePage(page);
@@ -85,7 +83,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                             Money <span className="text-blue-500">Dashs</span>
                         </h1>
                         <span className="text-[10px] text-gray-500 uppercase font-bold tracking-wider mt-0.5">
-                            {currentUser?.plan === 'VIP' ? 'VIP MEMBER' : currentUser?.plan || 'FREE'}
+                            {currentUser?.plan === 'VIP' ? 'VIP MEMBER' : 'PRO'}
                         </span>
                     </div>
                 </div>
@@ -107,24 +105,12 @@ const Sidebar: React.FC<SidebarProps> = ({
                         <NavLink icon={<ShoppingCart className="h-5 w-5" />} active={activePage === 'Lista de Desejos'} onClick={() => handleNavClick('Lista de Desejos')}>{t('wishlist')}</NavLink>
                         <NavLink icon={<Calculator className="h-5 w-5" />} active={activePage === 'Salário & Custos'} onClick={() => handleNavClick('Salário & Custos')}>{t('salaryBudget')}</NavLink>
                         
-                        {!isFreePlan && (
-                            <>
-                                <NavLink icon={<CalendarIcon className="h-5 w-5" />} active={activePage === 'Agenda'} onClick={() => handleNavClick('Agenda')}>{t('agenda')}</NavLink>
-                                <NavLink icon={<TrendingUpIcon className="h-5 w-5" />} active={activePage === 'Investimentos'} onClick={() => handleNavClick('Investimentos')}>{t('investments')}</NavLink>
-                                <NavLink icon={<Sparkles className="h-5 w-5" />} active={activePage === 'Insights'} onClick={() => handleNavClick('Insights')}>{t('insightsIA')}</NavLink>
-                                <NavLink icon={<ChartPieIcon className="h-5 w-5" />} active={activePage === 'Relatórios'} onClick={() => handleNavClick('Relatórios')}>{t('reports')}</NavLink>
-                            </>
-                        )}
+                        <NavLink icon={<CalendarIcon className="h-5 w-5" />} active={activePage === 'Agenda'} onClick={() => handleNavClick('Agenda')}>{t('agenda')}</NavLink>
+                        <NavLink icon={<TrendingUpIcon className="h-5 w-5" />} active={activePage === 'Investimentos'} onClick={() => handleNavClick('Investimentos')}>{t('investments')}</NavLink>
+                        <NavLink icon={<Sparkles className="h-5 w-5" />} active={activePage === 'Insights'} onClick={() => handleNavClick('Insights')}>{t('insightsIA')}</NavLink>
+                        <NavLink icon={<ChartPieIcon className="h-5 w-5" />} active={activePage === 'Relatórios'} onClick={() => handleNavClick('Relatórios')}>{t('reports')}</NavLink>
                     </nav>
                 </div>
-
-                {isFreePlan && (
-                    <div className="mx-1 p-3.5 bg-gradient-to-br from-gray-800 to-gray-900 rounded-xl border border-gray-700">
-                        <p className="text-xs text-blue-400 font-bold uppercase mb-1">PRO ACCESS</p>
-                        <p className="text-[10px] text-gray-400 mb-2.5">{language === 'pt-BR' ? 'Libere investimentos e agenda.' : 'Unlock investments and agenda.'}</p>
-                        <button onClick={onUpgrade} className="w-full py-1.5 bg-blue-600 text-white text-[10px] font-bold rounded-lg hover:bg-blue-500 transition-colors shadow-lg shadow-blue-600/20">{t('upgrade')}</button>
-                    </div>
-                )}
 
                 <div>
                     <p className="px-3 text-[10px] font-semibold text-gray-500 uppercase tracking-wider mb-2">{t('settings')}</p>

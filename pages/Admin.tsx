@@ -97,9 +97,12 @@ const Admin: React.FC<AdminProps> = ({ token }) => {
     const stats = useMemo(() => {
         const activeUsers = users.filter(u => u.subscriptionStatus === 'ACTIVE');
         const revenue = activeUsers.reduce((acc, u) => {
-            const plan = u.plan || 'FREE';
             const cycle = u.billingCycle || 'MONTHLY';
-            const price = PLAN_PRICES[plan][cycle];
+            const price = u.plan === 'VIP'
+                ? PLAN_PRICES.VIP[cycle]
+                : u.plan === 'PRO'
+                    ? PLAN_PRICES.PRO[cycle]
+                    : 0;
             return acc + (cycle === 'ANNUAL' ? price / 12 : price);
         }, 0);
 
@@ -372,7 +375,7 @@ const Admin: React.FC<AdminProps> = ({ token }) => {
             u.neighborhood || "",
             u.city || "",
             u.state || "",
-            u.plan || "FREE",
+            u.plan === 'VIP' ? 'VIP' : 'PRO',
             u.billingCycle || "MONTHLY",
             u.subscriptionStatus || "INACTIVE",
             u.role || "user",
@@ -562,17 +565,16 @@ const Admin: React.FC<AdminProps> = ({ token }) => {
                                         <td className="px-6 py-4" onClick={(e) => e.stopPropagation()}>
                                             <div className="flex items-center gap-2">
                                                 <select 
-                                                    value={user.plan} 
+                                                    value={user.plan === 'VIP' ? 'VIP' : 'PRO'} 
                                                     onChange={(e) => handleUpdatePlan(user.id!, e.target.value as Plan)}
                                                     disabled={updatingUserId === user.id}
                                                     className="text-xs font-bold bg-gray-100 dark:bg-slate-700 border-none rounded px-2 py-1 outline-none focus:ring-1 focus:ring-blue-500"
                                                 >
-                                                    <option value="FREE">FREE</option>
                                                     <option value="PRO">PRO</option>
                                                     <option value="VIP">VIP</option>
                                                 </select>
                                                 <span className="text-[10px] font-medium text-gray-500 whitespace-nowrap">
-                                                    R$ {PLAN_PRICES[user.plan || 'FREE'][user.billingCycle || 'MONTHLY'].toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                                    R$ {(PLAN_PRICES[user.plan === 'VIP' ? 'VIP' : 'PRO'][user.billingCycle || 'MONTHLY']).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                                                 </span>
                                             </div>
                                         </td>
@@ -900,12 +902,12 @@ const Admin: React.FC<AdminProps> = ({ token }) => {
                                 <div className="grid grid-cols-2 md:grid-cols-3 gap-3 bg-gray-50 dark:bg-slate-950/40 p-3.5 rounded-xl border border-gray-100 dark:border-gray-800 text-xs">
                                     <div>
                                         <p className="text-[9px] font-bold text-gray-400 uppercase">Plano Atual</p>
-                                        <p className="font-bold text-blue-600 dark:text-blue-400">{selectedUser.plan || 'FREE'}</p>
+                                        <p className="font-bold text-blue-600 dark:text-blue-400">{selectedUser.plan === 'VIP' ? 'VIP' : 'PRO'}</p>
                                     </div>
                                     <div>
                                         <p className="text-[9px] font-bold text-gray-400 uppercase">Faturamento (MRR)</p>
                                         <p className="font-semibold text-gray-900 dark:text-white">
-                                            R$ {PLAN_PRICES[selectedUser.plan || 'FREE'][selectedUser.billingCycle || 'MONTHLY'].toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                            R$ {(PLAN_PRICES[selectedUser.plan === 'VIP' ? 'VIP' : 'PRO'][selectedUser.billingCycle || 'MONTHLY']).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                                         </p>
                                     </div>
                                     <div>

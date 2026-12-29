@@ -72,7 +72,7 @@ const App: React.FC = () => {
   const [token, setToken] = useState<string | null>(null);
   const [isLoginScreen, setIsLoginScreen] = useState(false);
   const [preSelectRegister, setPreSelectRegister] = useState(false);
-  const [selectedPlan, setSelectedPlan] = useState<Plan>('FREE');
+  const [selectedPlan, setSelectedPlan] = useState<Plan>('PRO');
   const [selectedBillingCycle, setSelectedBillingCycle] = useState<BillingCycle>('MONTHLY');
   const [isPlanModalOpen, setIsPlanModalOpen] = useState(false);
   const [isTransactionModalOpen, setIsTransactionModalOpen] = useState(false);
@@ -142,7 +142,7 @@ const App: React.FC = () => {
             const newUser: User = {
                 name: user.displayName || 'Usuário',
                 email: user.email || '',
-                plan: 'FREE',
+                plan: 'PRO',
                 subscriptionStatus: 'ACTIVE', // Default to active for trial/demo purposes
                 role: 'user',
                 billingCycle: 'MONTHLY',
@@ -1404,7 +1404,7 @@ const App: React.FC = () => {
           </div>
       )}
 
-      <BottomNav activePage={activePage} setActivePage={setActivePage} language={language} isFreePlan={currentUser?.plan === 'FREE'} />
+      <BottomNav activePage={activePage} setActivePage={setActivePage} language={language} isFreePlan={false} />
       <TransactionModal 
         isOpen={isTransactionModalOpen} 
         onClose={() => setIsTransactionModalOpen(false)} 
@@ -1426,7 +1426,7 @@ const App: React.FC = () => {
         onRenameCategory={handleRenameCategory}
       />
       <TransferModal isOpen={isTransferModalOpen} onClose={() => setIsTransferModalOpen(false)} onSaveTransfer={handleSaveTransfer} />
-      <PlanSelectionModal isOpen={isPlanModalOpen} onClose={() => setIsPlanModalOpen(false)} onConfirmUpgrade={handleUpdatePlan} currentPlan={currentUser?.plan || 'FREE'} />
+      <PlanSelectionModal isOpen={isPlanModalOpen} onClose={() => setIsPlanModalOpen(false)} onConfirmUpgrade={handleUpdatePlan} currentPlan={currentUser?.plan === 'VIP' ? 'VIP' : 'PRO'} />
       <WhatsAppModal isOpen={isWhatsAppModalOpen} onClose={() => setIsWhatsAppModalOpen(false)} language={language} />
       <InstallAppModal isOpen={isInstallAppModalOpen} onClose={() => setIsInstallAppModalOpen(false)} language={language} />
       <TourGuide isOpen={isTourOpen} onClose={() => setIsTourOpen(false)} language={language} />

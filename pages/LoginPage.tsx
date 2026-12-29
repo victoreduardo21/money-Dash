@@ -41,7 +41,7 @@ interface LoginPageProps {
   selectedBillingCycle?: BillingCycle;
 }
 
-const LoginPage: React.FC<LoginPageProps> = ({ onLogin, onBack, initialMode = 'login', selectedPlan = 'FREE', selectedBillingCycle = 'MONTHLY' }) => {
+const LoginPage: React.FC<LoginPageProps> = ({ onLogin, onBack, initialMode = 'login', selectedPlan = 'PRO', selectedBillingCycle = 'MONTHLY' }) => {
   const t = useTranslation('pt-BR');
   const [isLoginMode, setIsLoginMode] = useState(initialMode === 'login');
   const [name, setName] = useState('');

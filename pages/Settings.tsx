@@ -533,11 +533,9 @@ const Settings: React.FC<SettingsProps> = ({
   }, [currentUser]);
   
   const getPriceDisplay = () => {
-      if (currentUser.plan === 'FREE') return t('language') === 'Idioma' ? 'Grátis' : 'Free';
       const isAnnual = currentUser.billingCycle === 'ANNUAL';
       if (currentUser.plan === 'VIP') return isAnnual ? 'R$ 799,90' : 'R$ 79,90';
-      if (currentUser.plan === 'PRO') return isAnnual ? 'R$ 399,90' : 'R$ 39,90';
-      return 'FREE';
+      return isAnnual ? 'R$ 399,90' : 'R$ 39,90';
   };
 
   const handleToggleStatus = async (user: User) => {
@@ -757,7 +755,7 @@ const Settings: React.FC<SettingsProps> = ({
                 <div className="flex flex-col md:flex-row justify-between items-center">
                     <div className="mb-6 md:mb-0">
                         <p className="text-gray-600 dark:text-gray-400 font-medium">{t('plan')}</p>
-                        <p className="text-4xl font-extrabold text-gray-900 dark:text-white mt-1">{getPriceDisplay()}<span className="text-sm font-semibold text-gray-500 ml-1">{currentUser.plan !== 'FREE' ? (currentUser.billingCycle === 'ANNUAL' ? (t('language') === 'Idioma' ? '/ano' : '/yr') : (t('language') === 'Idioma' ? '/mês' : '/mo')) : ''}</span></p>
+                        <p className="text-4xl font-extrabold text-gray-900 dark:text-white mt-1">{getPriceDisplay()}<span className="text-sm font-semibold text-gray-500 ml-1">{currentUser.billingCycle === 'ANNUAL' ? (t('language') === 'Idioma' ? '/ano' : '/yr') : (t('language') === 'Idioma' ? '/mês' : '/mo')}</span></p>
                     </div>
                     <button onClick={() => window.open(`https://wa.me/5513996104848?text=${encodeURIComponent(`Email: ${currentUser.email}`)}`, '_blank')} className="bg-[#25D366] text-white px-8 py-3.5 rounded-xl font-bold shadow-lg flex items-center"><WhatsAppIcon className="h-5 w-5 mr-2" />{t('requestPayment')}</button>
                 </div>

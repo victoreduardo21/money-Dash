@@ -304,8 +304,8 @@ const LandingPage: React.FC<LandingPageProps> = ({ onLogin, onRegister, onOpenIn
               <button onClick={onLogin} className="text-slate-600 hover:text-blue-600 font-bold text-xs md:text-sm transition-colors px-2">
                 {language === 'pt-BR' ? 'Entrar' : 'Sign In'}
               </button>
-              <button onClick={() => onRegister('FREE', 'MONTHLY')} className="bg-slate-900 text-white px-4 py-2 md:px-5 md:py-2.5 rounded-full font-bold text-[10px] md:text-sm hover:bg-slate-800 transition-all shadow-lg hover:shadow-xl transform hover:-translate-y-0.5">
-                {language === 'pt-BR' ? 'Começar' : 'Start Free'}
+              <button onClick={() => onRegister('PRO', 'MONTHLY')} className="bg-slate-900 text-white px-4 py-2 md:px-5 md:py-2.5 rounded-full font-bold text-[10px] md:text-sm hover:bg-slate-800 transition-all shadow-lg hover:shadow-xl transform hover:-translate-y-0.5">
+                {language === 'pt-BR' ? 'Começar' : 'Get Started'}
               </button>
             </div>
         </div>
@@ -335,8 +335,8 @@ const LandingPage: React.FC<LandingPageProps> = ({ onLogin, onRegister, onOpenIn
             </p>
 
             <div className="flex flex-col sm:flex-row gap-4 justify-center mb-16 animate-fade-in-up">
-                <button onClick={() => onRegister('FREE', 'MONTHLY')} className="px-8 py-4 bg-blue-600 text-white rounded-full font-bold text-sm md:text-base hover:bg-blue-700 transition-all shadow-xl shadow-blue-200 hover:scale-105 flex items-center justify-center gap-2">
-                    {language === 'pt-BR' ? 'Criar Conta Gratuita' : 'Start Free Today'} <span className="text-blue-200">&rarr;</span>
+                <button onClick={() => onRegister('PRO', billingCycle)} className="px-8 py-4 bg-blue-600 text-white rounded-full font-bold text-sm md:text-base hover:bg-blue-700 transition-all shadow-xl shadow-blue-200 hover:scale-105 flex items-center justify-center gap-2">
+                    {language === 'pt-BR' ? 'Começar Agora' : 'Get Started'} <span className="text-blue-200">&rarr;</span>
                 </button>
                 <button 
                   onClick={handleOpenInstall}
@@ -344,7 +344,6 @@ const LandingPage: React.FC<LandingPageProps> = ({ onLogin, onRegister, onOpenIn
                 >
                   <Smartphone className="w-5 h-5 text-blue-400 group-hover:animate-bounce" />
                   <span>{language === 'pt-BR' ? 'Baixar App no Celular' : 'Install Mobile App'}</span>
-                  <span className="bg-blue-600 text-[10px] font-black uppercase px-2 py-0.5 rounded-full text-white">Grátis</span>
                 </button>
             </div>
 
@@ -1139,24 +1138,9 @@ const LandingPage: React.FC<LandingPageProps> = ({ onLogin, onRegister, onOpenIn
                   </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-8 max-w-6xl mx-auto">
-                  {/* LIVRE (FREE) */}
-                  <div className="bg-white rounded-3xl p-10 border border-slate-200 shadow-sm hover:shadow-xl transition-all flex flex-col items-start text-left">
-                      <span className="text-xs font-black text-slate-400 uppercase tracking-widest mb-4">LIVRE</span>
-                      <h3 className="text-5xl font-black text-slate-900 mb-3">{language === 'pt-BR' ? 'Grátis' : 'Free'}</h3>
-                      <p className="text-slate-400 text-sm font-medium mb-10">{language === 'pt-BR' ? 'Organização básica' : 'Basic Organization'}</p>
-                      
-                      <ul className="space-y-4 mb-12 flex-grow">
-                          <li className="flex items-center gap-3 text-sm text-slate-600 font-medium"><CheckCircleIcon className="w-5 h-5 text-green-500" /> {language === 'pt-BR' ? 'Fluxo de Caixa' : 'Cash Flow'}</li>
-                          <li className="flex items-center gap-3 text-sm text-slate-600 font-medium"><CheckCircleIcon className="w-5 h-5 text-green-500" /> {language === 'pt-BR' ? 'Cadastro de Transações' : 'Transaction Logging'}</li>
-                          <li className="flex items-center gap-3 text-sm text-slate-300 font-medium"><div className="w-5 h-5 rounded-full border border-slate-200 flex items-center justify-center text-[10px]">✕</div> {language === 'pt-BR' ? 'Sem medida Multi-moeda' : 'No Multi-currency'}</li>
-                      </ul>
-                      
-                      <button onClick={() => onRegister('FREE', 'MONTHLY')} className="w-full py-4 px-6 border border-slate-200 text-slate-900 rounded-xl font-bold text-base hover:bg-slate-50 transition-colors">{language === 'pt-BR' ? 'Começar agora' : 'Get Started'}</button>
-                  </div>
-
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-8 max-w-4xl mx-auto">
                   {/* PRÓ (PRO) */}
-                  <div className="bg-white rounded-3xl p-10 border-[3px] border-blue-600 shadow-2xl shadow-blue-100 relative transform md:-translate-y-4 flex flex-col items-start text-left z-10">
+                  <div className="bg-white rounded-3xl p-10 border-[3px] border-blue-600 shadow-2xl shadow-blue-100 relative flex flex-col items-start text-left z-10">
                       <div className="absolute top-0 right-0 bg-blue-600 text-white text-[10px] font-black px-4 py-2 rounded-bl-2xl rounded-tr-xl tracking-widest shadow-lg">GLOBAL</div>
                       <span className="text-xs font-black text-blue-600 uppercase tracking-widest mb-4">PRÓ</span>
                       <div className="flex items-baseline gap-1 mb-3">
