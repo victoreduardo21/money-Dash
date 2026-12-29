@@ -90,6 +90,7 @@ const Settings: React.FC<SettingsProps> = ({
   const [emailAlertDays, setEmailAlertDays] = useState<number>(currentUser.emailNotificationsDaysAndBefore || 3);
   const [emailTokenSent, setEmailTokenSent] = useState(false);
   const [emailCode, setEmailCode] = useState('');
+  const [emailVerificationToken, setEmailVerificationToken] = useState('');
   const [emailBusy, setEmailBusy] = useState(false);
   const [emailFeedback, setEmailFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [localEmailVerified, setLocalEmailVerified] = useState<boolean>(Boolean(currentUser.emailVerified));
@@ -338,6 +339,7 @@ const Settings: React.FC<SettingsProps> = ({
         });
         return;
       }
+      setEmailVerificationToken(typeof data.verificationToken === 'string' ? data.verificationToken : '');
       setEmailTokenSent(true);
       setEmailFeedback({
         type: 'ok',
@@ -362,7 +364,12 @@ const Settings: React.FC<SettingsProps> = ({
       const res = await fetch('/api/email/verify-code', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: currentUser.email, code: cleanCode, language }),
+        body: JSON.stringify({
+          email: currentUser.email,
+          code: cleanCode,
+          verificationToken: emailVerificationToken || undefined,
+          language,
+        }),
       });
       const data = await safeParseJsonResponse(res);
       if (!res.ok || !data?.success) {
@@ -375,6 +382,7 @@ const Settings: React.FC<SettingsProps> = ({
       setLocalEmailVerified(true);
       setEmailTokenSent(false);
       setEmailCode('');
+      setEmailVerificationToken('');
       setEmailFeedback({
         type: 'ok',
         text: isPT ? 'E-mail validado com sucesso!' : 'Email verified successfully!',

@@ -536,10 +536,26 @@ function escapeHtml(raw: unknown): string {
     .replace(/'/g, '&#39;');
 }
 
-function hashVerificationCode(email: string, code: string): string {
+function getOtpSecret(): string {
+  return (
+    stripOuterQuotes(process.env.OTP_SECRET || '') ||
+    stripOuterQuotes(process.env.SMTP_PASS || '') ||
+    stripOuterQuotes(process.env.SMTP_USER || '')
+  );
+}
+
+function hashVerificationCode(email: string, code: string, expiresAt?: number): string {
+  const normalizedEmail = email.toLowerCase().trim();
+  const secret = getOtpSecret();
+  if (expiresAt != null && secret) {
+    return crypto
+      .createHmac('sha256', secret)
+      .update(`${normalizedEmail}:${code}:${expiresAt}`)
+      .digest('hex');
+  }
   return crypto
     .createHash('sha256')
-    .update(`${email.toLowerCase().trim()}:${code}`)
+    .update(`${normalizedEmail}:${code}`)
     .digest('hex');
 }
 
@@ -552,6 +568,83 @@ function safeHexEqual(a: string, b: string): boolean {
   } catch {
     return false;
   }
+}
+
+function createVerificationToken(email: string, code: string, expiresAt: number, sentAt: number): string | null {
+  const secret = getOtpSecret();
+  if (!secret) return null;
+  const normalizedEmail = email.toLowerCase().trim();
+  const payload = {
+    e: normalizedEmail,
+    x: expiresAt,
+    s: sentAt,
+    h: hashVerificationCode(normalizedEmail, code, expiresAt),
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', secret).update(encoded).digest('hex');
+  return `${encoded}.${sig}`;
+}
+
+function verifyVerificationToken(
+  token: string,
+  email: string,
+  code: string
+): { valid: boolean; reason?: 'invalid_token' | 'expired' | 'wrong_code' } {
+  const secret = getOtpSecret();
+  if (!secret || typeof token !== 'string' || !token.includes('.')) {
+    return { valid: false, reason: 'invalid_token' };
+  }
+  const [encoded, sig] = token.split('.');
+  if (!encoded || !sig) {
+    return { valid: false, reason: 'invalid_token' };
+  }
+  const expectedSig = crypto.createHmac('sha256', secret).update(encoded).digest('hex');
+  if (!safeHexEqual(sig, expectedSig)) {
+    return { valid: false, reason: 'invalid_token' };
+  }
+  try {
+    const payload = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
+    const normalizedEmail = email.toLowerCase().trim();
+    if (!payload || payload.e !== normalizedEmail || typeof payload.x !== 'number' || typeof payload.h !== 'string') {
+      return { valid: false, reason: 'invalid_token' };
+    }
+    if (payload.x < Date.now()) {
+      return { valid: false, reason: 'expired' };
+    }
+    const candidateHash = hashVerificationCode(normalizedEmail, code, payload.x);
+    if (!safeHexEqual(candidateHash, payload.h)) {
+      return { valid: false, reason: 'wrong_code' };
+    }
+    return { valid: true };
+  } catch {
+    return { valid: false, reason: 'invalid_token' };
+  }
+}
+
+function formatSmtpError(err: any, isPT: boolean, fallback: string): string {
+  const code = String(err?.code || '');
+  const responseCode = Number(err?.responseCode || 0);
+  if (code === 'EAUTH' || responseCode === 535 || responseCode === 534) {
+    return isPT
+      ? 'Falha de autenticação SMTP. Verifique SMTP_USER e SMTP_PASS (senha de app do Gmail) no servidor.'
+      : 'SMTP authentication failed. Check SMTP_USER and SMTP_PASS (Gmail app password).';
+  }
+  if (code === 'ETIMEDOUT' || code === 'ECONNECTION' || code === 'ESOCKET' || code === 'ECONNREFUSED') {
+    return isPT
+      ? 'Não foi possível conectar ao servidor SMTP. Verifique SMTP_HOST, SMTP_PORT e SMTP_SECURE.'
+      : 'Could not connect to the SMTP server. Check SMTP_HOST, SMTP_PORT, and SMTP_SECURE.';
+  }
+  if (code === 'ENOTFOUND') {
+    return isPT
+      ? 'Servidor SMTP não encontrado. Confira o valor de SMTP_HOST.'
+      : 'SMTP host not found. Check SMTP_HOST.';
+  }
+  if (responseCode === 550 || responseCode === 553) {
+    return isPT
+      ? 'Endereço de e-mail rejeitado pelo servidor SMTP. Confira se o e-mail está digitado corretamente.'
+      : 'Email address rejected by SMTP server. Please check for typos.';
+  }
+  return fallback;
 }
 
 function checkRateLimit(key: string, maxRequests: number, windowMs: number): boolean {
@@ -671,13 +764,16 @@ app.post('/api/email/send-verification', async (req, res) => {
     const code = String(crypto.randomInt(100000, 1000000));
     const hash = hashVerificationCode(normalizedEmail, code);
     const now = Date.now();
+    const expiresAt = now + OTP_TTL_MS;
 
     verificationStore.set(normalizedEmail, {
       hash,
-      expiresAt: now + OTP_TTL_MS,
+      expiresAt,
       attempts: 0,
       sentAt: now,
     });
+
+    const verificationToken = createVerificationToken(normalizedEmail, code, expiresAt, now);
 
     const safeName = escapeHtml(name ? String(name).trim().slice(0, 80) : isPT ? 'Usuário' : 'User');
     const safePurpose = escapeHtml(
@@ -729,15 +825,25 @@ app.post('/api/email/send-verification', async (req, res) => {
     return res.json({
       success: true,
       expiresInSeconds: Math.floor(OTP_TTL_MS / 1000),
+      verificationToken: verificationToken || undefined,
       message: isPT
         ? 'Código de verificação enviado para o seu e-mail.'
         : 'Verification code sent to your email.',
     });
   } catch (err: any) {
-    console.error('[API /api/email/send-verification] Error:', err?.message || err);
+    const emailKey = String(req.body?.email || '').trim().toLowerCase();
+    if (emailKey) verificationStore.delete(emailKey);
+    const isPT = req.body?.language !== 'en-US';
+    console.error('[API /api/email/send-verification] Error:', err?.code, err?.responseCode, err?.message || err);
     return res.status(500).json({
       success: false,
-      error: 'Falha ao enviar e-mail via SMTP. Verifique as credenciais e tente novamente.',
+      error: formatSmtpError(
+        err,
+        isPT,
+        isPT
+          ? 'Falha ao enviar e-mail via SMTP. Verifique as credenciais e tente novamente.'
+          : 'Failed to send email via SMTP. Check credentials and try again.'
+      ),
     });
   }
 });
@@ -745,7 +851,7 @@ app.post('/api/email/send-verification', async (req, res) => {
 // 3. Verify 6-digit token
 app.post('/api/email/verify-code', (req, res) => {
   cleanupVerificationStore();
-  const { email, code, language } = req.body || {};
+  const { email, code, verificationToken, language } = req.body || {};
   const normalizedEmail = String(email || '').trim().toLowerCase();
   const normalizedCode = String(code || '').replace(/\D/g, '');
   const isPT = language !== 'en-US';
@@ -758,19 +864,55 @@ app.post('/api/email/verify-code', (req, res) => {
   }
 
   const record = verificationStore.get(normalizedEmail);
+  if (record && record.attempts >= OTP_MAX_ATTEMPTS) {
+    verificationStore.delete(normalizedEmail);
+    return res.status(429).json({
+      success: false,
+      error: isPT ? 'Limite de tentativas excedido. Solicite um novo código.' : 'Maximum attempts exceeded. Request a new code.',
+    });
+  }
+
+  if (typeof verificationToken === 'string' && verificationToken.includes('.')) {
+    const check = verifyVerificationToken(verificationToken, normalizedEmail, normalizedCode);
+    if (check.valid) {
+      verificationStore.delete(normalizedEmail);
+      return res.json({
+        success: true,
+        verified: true,
+        verifiedAt: new Date().toISOString(),
+        message: isPT ? 'E-mail validado com sucesso!' : 'Email verified successfully!',
+      });
+    }
+    if (check.reason === 'expired') {
+      verificationStore.delete(normalizedEmail);
+      return res.status(400).json({
+        success: false,
+        error: isPT ? 'Código expirado. Solicite um novo token.' : 'Code expired. Request a new token.',
+      });
+    }
+    if (check.reason === 'wrong_code') {
+      if (record) {
+        record.attempts += 1;
+        verificationStore.set(normalizedEmail, record);
+        return res.status(400).json({
+          success: false,
+          error: isPT
+            ? `Código inválido. Restam ${Math.max(0, OTP_MAX_ATTEMPTS - record.attempts)} tentativa(s).`
+            : `Invalid code. ${Math.max(0, OTP_MAX_ATTEMPTS - record.attempts)} attempt(s) remaining.`,
+        });
+      }
+      return res.status(400).json({
+        success: false,
+        error: isPT ? 'Código inválido. Confira os 6 dígitos e tente novamente.' : 'Invalid code. Check the 6 digits and try again.',
+      });
+    }
+  }
+
   if (!record || record.expiresAt < Date.now()) {
     verificationStore.delete(normalizedEmail);
     return res.status(400).json({
       success: false,
       error: isPT ? 'Código expirado ou inexistente. Solicite um novo token.' : 'Code expired or not found. Request a new token.',
-    });
-  }
-
-  if (record.attempts >= OTP_MAX_ATTEMPTS) {
-    verificationStore.delete(normalizedEmail);
-    return res.status(429).json({
-      success: false,
-      error: isPT ? 'Limite de tentativas excedido. Solicite um novo código.' : 'Maximum attempts exceeded. Request a new code.',
     });
   }
 
@@ -1058,10 +1200,15 @@ app.post('/api/email/test', async (req, res) => {
       message: isPT ? 'E-mail de teste enviado com sucesso!' : 'Test email sent successfully!',
     });
   } catch (err: any) {
-    console.error('[API /api/email/test] Error:', err?.message || err);
+    const isPT = req.body?.language !== 'en-US';
+    console.error('[API /api/email/test] Error:', err?.code, err?.responseCode, err?.message || err);
     return res.status(500).json({
       success: false,
-      error: 'Falha ao enviar e-mail de teste. Verifique as configurações SMTP.',
+      error: formatSmtpError(
+        err,
+        isPT,
+        isPT ? 'Falha ao enviar e-mail de teste. Verifique as configurações SMTP.' : 'Failed to send test email. Check SMTP settings.'
+      ),
     });
   }
 });

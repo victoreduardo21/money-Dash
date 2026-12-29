@@ -65,6 +65,7 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin, onBack, initialMode = 'l
   const [forgotErr, setForgotErr] = useState('');
   const [forgotBusy, setForgotBusy] = useState(false);
   const [forgotVerified, setForgotVerified] = useState(false);
+  const [forgotVerificationToken, setForgotVerificationToken] = useState('');
 
   // Onboarding states
   const [onboardingObjective, setOnboardingObjective] = useState('');
@@ -196,6 +197,7 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin, onBack, initialMode = 'l
     setForgotMsg('');
     setForgotErr('');
     setForgotVerified(false);
+    setForgotVerificationToken('');
     setError('');
     setShowForgotPassword(true);
   };
@@ -208,6 +210,7 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin, onBack, initialMode = 'l
     setForgotMsg('');
     setForgotErr('');
     setForgotVerified(false);
+    setForgotVerificationToken('');
   };
 
   const handleSendForgotToken = async (e?: React.FormEvent) => {
@@ -232,12 +235,23 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin, onBack, initialMode = 'l
       });
       const data = await safeParseJsonResponse(res);
       if (!res.ok || !data?.success) {
-        setForgotErr(data?.error || 'Não foi possível enviar o token para este e-mail. Tente novamente.');
+        const statusHint =
+          res.status === 404
+            ? 'Serviço de e-mail não encontrado no servidor (HTTP 404). Publique a versão atualizada.'
+            : !data
+              ? `Não foi possível enviar o token (HTTP ${res.status}). Verifique o servidor de e-mail.`
+              : '';
+        setForgotErr(
+          data?.error ||
+            statusHint ||
+            'Não foi possível enviar o token para este e-mail. Tente novamente.'
+        );
         return;
       }
       setForgotEmail(cleanEmail);
       setForgotToken('');
       setForgotVerified(false);
+      setForgotVerificationToken(typeof data.verificationToken === 'string' ? data.verificationToken : '');
       setForgotStep('token');
       setForgotCountdown(45);
       setForgotMsg(`Token de 6 dígitos enviado para ${cleanEmail}. Verifique sua caixa de entrada e spam.`);
@@ -266,6 +280,7 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin, onBack, initialMode = 'l
         body: JSON.stringify({
           email: cleanEmail,
           code: cleanToken,
+          verificationToken: forgotVerificationToken || undefined,
           language: 'pt-BR',
         }),
       });
