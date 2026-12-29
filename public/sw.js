@@ -103,3 +103,57 @@ self.addEventListener('fetch', (event) => {
     })
   );
 });
+
+// Handle incoming Web Push messages
+self.addEventListener('push', (event) => {
+  let payload = {
+    title: 'Money Dashs',
+    body: 'Você tem um novo alerta financeiro.',
+    url: '/',
+    tag: 'money-dashs-alert',
+  };
+
+  if (event.data) {
+    try {
+      const data = event.data.json();
+      payload = {
+        ...payload,
+        ...data,
+      };
+    } catch {
+      payload.body = event.data.text() || payload.body;
+    }
+  }
+
+  event.waitUntil(
+    self.registration.showNotification(payload.title, {
+      body: payload.body,
+      icon: '/favicon.png',
+      badge: '/favicon.png',
+      tag: payload.tag,
+      vibrate: [150, 80, 150],
+      data: { url: payload.url || '/' },
+    })
+  );
+});
+
+// Focus or open the app when the user taps a notification
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) || '/';
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        if ('focus' in client) {
+          return client.focus();
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+      return undefined;
+    })
+  );
+});
+

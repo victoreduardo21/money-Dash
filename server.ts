@@ -2,6 +2,8 @@ import express from 'express';
 import { createServer as createViteServer } from 'vite';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import crypto from 'crypto';
+import nodemailer from 'nodemailer';
 import { PluggyClient } from 'pluggy-sdk';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -385,11 +387,525 @@ app.delete('/api/pluggy/item/:itemId', async (req, res) => {
   }
 });
 
+// ============================================================================
+// SMTP EMAIL SERVICE, TOKEN VERIFICATION & BILL REMINDER ROUTES
+// All credentials come strictly from process.env (never hardcoded).
+// ============================================================================
+
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const OTP_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const OTP_MAX_ATTEMPTS = 5;
+const OTP_RESEND_COOLDOWN_MS = 45 * 1000;
+
+interface VerificationRecord {
+  hash: string;
+  expiresAt: number;
+  attempts: number;
+  sentAt: number;
+}
+
+const verificationStore = new Map<string, VerificationRecord>();
+const emailRateLimitStore = new Map<string, number[]>();
+
+function getSmtpConfig() {
+  const host = (process.env.SMTP_HOST || '').trim();
+  const port = parseInt(process.env.SMTP_PORT || '465', 10);
+  const secure = process.env.SMTP_SECURE
+    ? process.env.SMTP_SECURE.toLowerCase() === 'true'
+    : port === 465;
+  const user = (process.env.SMTP_USER || '').trim();
+  const pass = process.env.SMTP_PASS || '';
+  const from = (process.env.SMTP_FROM || (user ? `"Money Dashs" <${user}>` : '')).trim();
+
+  const missing: string[] = [];
+  if (!host) missing.push('SMTP_HOST');
+  if (!user) missing.push('SMTP_USER');
+  if (!pass) missing.push('SMTP_PASS');
+
+  return {
+    configured: missing.length === 0,
+    host,
+    port: Number.isFinite(port) && port > 0 ? port : 465,
+    secure,
+    user,
+    pass,
+    from,
+    missing,
+  };
+}
+
+function createMailTransporter() {
+  const cfg = getSmtpConfig();
+  if (!cfg.configured) return null;
+  return {
+    transporter: nodemailer.createTransport({
+      host: cfg.host,
+      port: cfg.port,
+      secure: cfg.secure,
+      auth: {
+        user: cfg.user,
+        pass: cfg.pass,
+      },
+      connectionTimeout: 10000,
+      greetingTimeout: 10000,
+      socketTimeout: 15000,
+    }),
+    from: cfg.from,
+  };
+}
+
+function escapeHtml(raw: unknown): string {
+  return String(raw ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function hashVerificationCode(email: string, code: string): string {
+  return crypto
+    .createHash('sha256')
+    .update(`${email.toLowerCase().trim()}:${code}`)
+    .digest('hex');
+}
+
+function safeHexEqual(a: string, b: string): boolean {
+  try {
+    const bufA = Buffer.from(a, 'hex');
+    const bufB = Buffer.from(b, 'hex');
+    if (bufA.length !== bufB.length) return false;
+    return crypto.timingSafeEqual(bufA, bufB);
+  } catch {
+    return false;
+  }
+}
+
+function checkRateLimit(key: string, maxRequests: number, windowMs: number): boolean {
+  const now = Date.now();
+  const prev = emailRateLimitStore.get(key) || [];
+  const valid = prev.filter((ts) => now - ts < windowMs);
+  if (valid.length >= maxRequests) {
+    emailRateLimitStore.set(key, valid);
+    return false;
+  }
+  valid.push(now);
+  emailRateLimitStore.set(key, valid);
+  return true;
+}
+
+function cleanupVerificationStore() {
+  const now = Date.now();
+  for (const [key, rec] of verificationStore.entries()) {
+    if (rec.expiresAt < now) verificationStore.delete(key);
+  }
+}
+
+function buildEmailLayout(title: string, bodyHtml: string, footerText: string): string {
+  return `<!DOCTYPE html>
+<html lang="pt-BR">
+<head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width,initial-scale=1.0" /></head>
+<body style="margin:0;padding:0;background-color:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f1f5f9;padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e2e8f0;">
+          <tr>
+            <td style="background-color:#0f172a;padding:24px 28px;">
+              <div style="color:#ffffff;font-size:18px;font-weight:800;letter-spacing:-0.02em;">Money Dashs</div>
+              <div style="color:#94a3b8;font-size:12px;margin-top:4px;">${escapeHtml(title)}</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:28px;color:#1e293b;font-size:14px;line-height:1.6;">
+              ${bodyHtml}
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color:#f8fafc;padding:16px 28px;border-top:1px solid #e2e8f0;color:#64748b;font-size:11px;line-height:1.5;">
+              ${escapeHtml(footerText)}
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+}
+
+// 1. Check SMTP configuration status (never exposes secrets)
+app.get('/api/email/status', (req, res) => {
+  const cfg = getSmtpConfig();
+  return res.json({
+    configured: cfg.configured,
+    host: cfg.configured ? cfg.host : null,
+    from: cfg.configured ? cfg.from : null,
+    missingEnvVars: cfg.missing,
+  });
+});
+
+// 2. Send 6-digit verification token by email
+app.post('/api/email/send-verification', async (req, res) => {
+  try {
+    cleanupVerificationStore();
+    const { email, name, purpose, language } = req.body || {};
+    const normalizedEmail = String(email || '').trim().toLowerCase();
+    const isPT = language !== 'en-US';
+
+    if (!EMAIL_REGEX.test(normalizedEmail) || normalizedEmail.length > 160) {
+      return res.status(400).json({
+        success: false,
+        error: isPT ? 'Endereço de e-mail inválido.' : 'Invalid email address.',
+      });
+    }
+
+    const clientIp = String(req.ip || req.socket.remoteAddress || 'unknown');
+    if (
+      !checkRateLimit(`ip:${clientIp}`, 10, 15 * 60 * 1000) ||
+      !checkRateLimit(`verify:${normalizedEmail}`, 5, 15 * 60 * 1000)
+    ) {
+      return res.status(429).json({
+        success: false,
+        error: isPT
+          ? 'Muitas solicitações. Aguarde alguns minutos antes de tentar novamente.'
+          : 'Too many requests. Please wait a few minutes before trying again.',
+      });
+    }
+
+    const existing = verificationStore.get(normalizedEmail);
+    if (existing && Date.now() - existing.sentAt < OTP_RESEND_COOLDOWN_MS) {
+      const waitSec = Math.ceil((OTP_RESEND_COOLDOWN_MS - (Date.now() - existing.sentAt)) / 1000);
+      return res.status(429).json({
+        success: false,
+        error: isPT
+          ? `Aguarde ${waitSec}s para solicitar um novo código.`
+          : `Please wait ${waitSec}s before requesting a new code.`,
+      });
+    }
+
+    const mail = createMailTransporter();
+    if (!mail) {
+      return res.status(503).json({
+        success: false,
+        configured: false,
+        error: isPT
+          ? 'Servidor SMTP não configurado. Defina SMTP_HOST, SMTP_USER e SMTP_PASS nas variáveis de ambiente.'
+          : 'SMTP server is not configured. Set SMTP_HOST, SMTP_USER and SMTP_PASS in environment variables.',
+      });
+    }
+
+    const code = String(crypto.randomInt(100000, 1000000));
+    const hash = hashVerificationCode(normalizedEmail, code);
+    const now = Date.now();
+
+    verificationStore.set(normalizedEmail, {
+      hash,
+      expiresAt: now + OTP_TTL_MS,
+      attempts: 0,
+      sentAt: now,
+    });
+
+    const safeName = escapeHtml(name ? String(name).trim().slice(0, 80) : isPT ? 'Usuário' : 'User');
+    const safePurpose = escapeHtml(
+      purpose
+        ? String(purpose).trim().slice(0, 120)
+        : isPT
+          ? 'validação de e-mail e segurança da conta'
+          : 'email validation and account security'
+    );
+
+    const subject = isPT
+      ? `Seu código de verificação Money Dashs: ${code}`
+      : `Your Money Dashs verification code: ${code}`;
+
+    const bodyHtml = isPT
+      ? `<p style="margin:0 0 12px;">Olá, <strong>${safeName}</strong>,</p>
+         <p style="margin:0 0 16px;">Use o token abaixo para concluir a <strong>${safePurpose}</strong>:</p>
+         <div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:12px;padding:20px;text-align:center;margin:20px 0;">
+           <span style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:32px;font-weight:800;letter-spacing:0.25em;color:#0f172a;">${code}</span>
+         </div>
+         <p style="margin:0 0 8px;color:#475569;font-size:13px;">Este código expira em <strong>10 minutos</strong> e não deve ser compartilhado com ninguém.</p>
+         <p style="margin:0;color:#64748b;font-size:12px;">Se você não solicitou este código, ignore este e-mail com segurança.</p>`
+      : `<p style="margin:0 0 12px;">Hello, <strong>${safeName}</strong>,</p>
+         <p style="margin:0 0 16px;">Use the verification token below to complete <strong>${safePurpose}</strong>:</p>
+         <div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:12px;padding:20px;text-align:center;margin:20px 0;">
+           <span style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:32px;font-weight:800;letter-spacing:0.25em;color:#0f172a;">${code}</span>
+         </div>
+         <p style="margin:0 0 8px;color:#475569;font-size:13px;">This code expires in <strong>10 minutes</strong>. Do not share it with anyone.</p>
+         <p style="margin:0;color:#64748b;font-size:12px;">If you did not request this code, you can safely ignore this email.</p>`;
+
+    const html = buildEmailLayout(
+      isPT ? 'Código de Verificação (Token)' : 'Verification Token',
+      bodyHtml,
+      isPT
+        ? 'Mensagem automática enviada pelo sistema Money Dashs (GTS - Global Tech Software).'
+        : 'Automated message sent by Money Dashs (GTS - Global Tech Software).'
+    );
+
+    await mail.transporter.sendMail({
+      from: mail.from,
+      to: normalizedEmail,
+      subject,
+      text: isPT
+        ? `Olá, ${name || 'Usuário'}. Seu código de verificação Money Dashs é: ${code} (válido por 10 minutos).`
+        : `Hello, ${name || 'User'}. Your Money Dashs verification code is: ${code} (valid for 10 minutes).`,
+      html,
+    });
+
+    return res.json({
+      success: true,
+      expiresInSeconds: Math.floor(OTP_TTL_MS / 1000),
+      message: isPT
+        ? 'Código de verificação enviado para o seu e-mail.'
+        : 'Verification code sent to your email.',
+    });
+  } catch (err: any) {
+    console.error('[API /api/email/send-verification] Error:', err?.message || err);
+    return res.status(500).json({
+      success: false,
+      error: 'Falha ao enviar e-mail via SMTP. Verifique as credenciais e tente novamente.',
+    });
+  }
+});
+
+// 3. Verify 6-digit token
+app.post('/api/email/verify-code', (req, res) => {
+  cleanupVerificationStore();
+  const { email, code, language } = req.body || {};
+  const normalizedEmail = String(email || '').trim().toLowerCase();
+  const normalizedCode = String(code || '').replace(/\D/g, '');
+  const isPT = language !== 'en-US';
+
+  if (!EMAIL_REGEX.test(normalizedEmail) || normalizedCode.length !== 6) {
+    return res.status(400).json({
+      success: false,
+      error: isPT ? 'Informe um e-mail válido e o código de 6 dígitos.' : 'Provide a valid email and 6-digit code.',
+    });
+  }
+
+  const record = verificationStore.get(normalizedEmail);
+  if (!record || record.expiresAt < Date.now()) {
+    verificationStore.delete(normalizedEmail);
+    return res.status(400).json({
+      success: false,
+      error: isPT ? 'Código expirado ou inexistente. Solicite um novo token.' : 'Code expired or not found. Request a new token.',
+    });
+  }
+
+  if (record.attempts >= OTP_MAX_ATTEMPTS) {
+    verificationStore.delete(normalizedEmail);
+    return res.status(429).json({
+      success: false,
+      error: isPT ? 'Limite de tentativas excedido. Solicite um novo código.' : 'Maximum attempts exceeded. Request a new code.',
+    });
+  }
+
+  const candidateHash = hashVerificationCode(normalizedEmail, normalizedCode);
+  if (!safeHexEqual(candidateHash, record.hash)) {
+    record.attempts += 1;
+    verificationStore.set(normalizedEmail, record);
+    return res.status(400).json({
+      success: false,
+      error: isPT
+        ? `Código inválido. Restam ${Math.max(0, OTP_MAX_ATTEMPTS - record.attempts)} tentativa(s).`
+        : `Invalid code. ${Math.max(0, OTP_MAX_ATTEMPTS - record.attempts)} attempt(s) remaining.`,
+    });
+  }
+
+  verificationStore.delete(normalizedEmail);
+  return res.json({
+    success: true,
+    verified: true,
+    verifiedAt: new Date().toISOString(),
+    message: isPT ? 'E-mail validado com sucesso!' : 'Email verified successfully!',
+  });
+});
+
+// 4. Send upcoming bill alert summary email
+app.post('/api/email/send-bill-alert', async (req, res) => {
+  try {
+    const { email, name, items, language } = req.body || {};
+    const normalizedEmail = String(email || '').trim().toLowerCase();
+    const isPT = language !== 'en-US';
+
+    if (!EMAIL_REGEX.test(normalizedEmail) || normalizedEmail.length > 160) {
+      return res.status(400).json({ success: false, error: 'E-mail inválido.' });
+    }
+
+    if (!Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({ success: false, error: 'Nenhum alerta informado.' });
+    }
+
+    const clientIp = String(req.ip || req.socket.remoteAddress || 'unknown');
+    if (
+      !checkRateLimit(`ip:${clientIp}`, 15, 15 * 60 * 1000) ||
+      !checkRateLimit(`alert:${normalizedEmail}`, 6, 60 * 60 * 1000)
+    ) {
+      return res.status(429).json({ success: false, error: 'Limite de envio de alertas atingido. Tente mais tarde.' });
+    }
+
+    const mail = createMailTransporter();
+    if (!mail) {
+      return res.status(503).json({
+        success: false,
+        configured: false,
+        error: isPT ? 'SMTP não configurado no servidor.' : 'SMTP is not configured on the server.',
+      });
+    }
+
+    const safeItems = items.slice(0, 30).map((it: any) => ({
+      title: escapeHtml(String(it?.title || 'Conta').slice(0, 120)),
+      dueDate: escapeHtml(String(it?.dueDate || '').slice(0, 20)),
+      daysLeft: Number.isFinite(Number(it?.daysLeft)) ? Number(it.daysLeft) : 0,
+      amountLabel: escapeHtml(String(it?.amountLabel || '').slice(0, 40)),
+    }));
+
+    const rowsHtml = safeItems
+      .map((it) => {
+        const badgeColor = it.daysLeft < 0 ? '#dc2626' : it.daysLeft === 0 ? '#d97706' : '#2563eb';
+        const statusLabel =
+          it.daysLeft < 0
+            ? isPT ? 'Atrasado' : 'Overdue'
+            : it.daysLeft === 0
+              ? isPT ? 'Vence hoje' : 'Due today'
+              : isPT ? `Em ${it.daysLeft} dia(s)` : `In ${it.daysLeft} day(s)`;
+        return `<tr>
+          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;font-weight:600;color:#0f172a;">${it.title}</td>
+          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#475569;white-space:nowrap;">${it.dueDate}</td>
+          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:${badgeColor};font-weight:700;white-space:nowrap;">${statusLabel}</td>
+          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;text-align:right;font-weight:700;color:#0f172a;white-space:nowrap;">${it.amountLabel || '-'}</td>
+        </tr>`;
+      })
+      .join('');
+
+    const safeName = escapeHtml(name ? String(name).trim().slice(0, 80) : isPT ? 'Usuário' : 'User');
+    const bodyHtml = isPT
+      ? `<p style="margin:0 0 12px;">Olá, <strong>${safeName}</strong>,</p>
+         <p style="margin:0 0 16px;">Identificamos <strong>${safeItems.length}</strong> conta(s) ou compromisso(s) próximos do vencimento no seu Money Dashs:</p>
+         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;font-size:13px;">
+           <thead>
+             <tr style="background:#f8fafc;">
+               <th align="left" style="padding:10px 12px;color:#475569;font-size:11px;text-transform:uppercase;">Descrição</th>
+               <th align="left" style="padding:10px 12px;color:#475569;font-size:11px;text-transform:uppercase;">Data</th>
+               <th align="left" style="padding:10px 12px;color:#475569;font-size:11px;text-transform:uppercase;">Prazo</th>
+               <th align="right" style="padding:10px 12px;color:#475569;font-size:11px;text-transform:uppercase;">Valor</th>
+             </tr>
+           </thead>
+           <tbody>${rowsHtml}</tbody>
+         </table>`
+      : `<p style="margin:0 0 12px;">Hello, <strong>${safeName}</strong>,</p>
+         <p style="margin:0 0 16px;">We found <strong>${safeItems.length}</strong> upcoming bill(s) or reminder(s) in your Money Dashs:</p>
+         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;font-size:13px;">
+           <thead>
+             <tr style="background:#f8fafc;">
+               <th align="left" style="padding:10px 12px;color:#475569;font-size:11px;text-transform:uppercase;">Item</th>
+               <th align="left" style="padding:10px 12px;color:#475569;font-size:11px;text-transform:uppercase;">Date</th>
+               <th align="left" style="padding:10px 12px;color:#475569;font-size:11px;text-transform:uppercase;">Status</th>
+               <th align="right" style="padding:10px 12px;color:#475569;font-size:11px;text-transform:uppercase;">Amount</th>
+             </tr>
+           </thead>
+           <tbody>${rowsHtml}</tbody>
+         </table>`;
+
+    const html = buildEmailLayout(
+      isPT ? 'Lembrete de Contas a Vencer' : 'Upcoming Bills Reminder',
+      bodyHtml,
+      isPT
+        ? 'Você recebeu este e-mail porque ativou os alertas de vencimento no Money Dashs.'
+        : 'You received this email because bill reminders are enabled in Money Dashs.'
+    );
+
+    await mail.transporter.sendMail({
+      from: mail.from,
+      to: normalizedEmail,
+      subject: isPT
+        ? `Money Dashs: ${safeItems.length} conta(s) perto do vencimento`
+        : `Money Dashs: ${safeItems.length} upcoming bill(s)`,
+      text: safeItems
+        .map((i) => `- ${i.title} (${i.dueDate}) ${i.amountLabel || ''}`.trim())
+        .join('\n'),
+      html,
+    });
+
+    return res.json({ success: true, sentCount: safeItems.length });
+  } catch (err: any) {
+    console.error('[API /api/email/send-bill-alert] Error:', err?.message || err);
+    return res.status(500).json({
+      success: false,
+      error: 'Falha ao enviar alerta de vencimento por e-mail.',
+    });
+  }
+});
+
+// 5. Send test email to verify SMTP delivery
+app.post('/api/email/test', async (req, res) => {
+  try {
+    const { email, name, language } = req.body || {};
+    const normalizedEmail = String(email || '').trim().toLowerCase();
+    const isPT = language !== 'en-US';
+
+    if (!EMAIL_REGEX.test(normalizedEmail) || normalizedEmail.length > 160) {
+      return res.status(400).json({ success: false, error: isPT ? 'E-mail inválido.' : 'Invalid email.' });
+    }
+
+    const clientIp = String(req.ip || req.socket.remoteAddress || 'unknown');
+    if (!checkRateLimit(`test:${clientIp}`, 5, 10 * 60 * 1000)) {
+      return res.status(429).json({ success: false, error: isPT ? 'Aguarde antes de enviar outro teste.' : 'Please wait before sending another test.' });
+    }
+
+    const mail = createMailTransporter();
+    if (!mail) {
+      return res.status(503).json({
+        success: false,
+        configured: false,
+        error: isPT
+          ? 'SMTP não configurado. Defina SMTP_HOST, SMTP_USER e SMTP_PASS nas variáveis de ambiente.'
+          : 'SMTP is not configured. Set SMTP_HOST, SMTP_USER and SMTP_PASS in environment variables.',
+      });
+    }
+
+    const safeName = escapeHtml(name ? String(name).trim().slice(0, 80) : isPT ? 'Usuário' : 'User');
+    const html = buildEmailLayout(
+      isPT ? 'Teste de Envio SMTP' : 'SMTP Delivery Test',
+      isPT
+        ? `<p style="margin:0 0 12px;">Olá, <strong>${safeName}</strong>!</p>
+           <p style="margin:0;">O servidor de e-mail SMTP do seu <strong>Money Dashs</strong> está funcionando corretamente. Agora você pode receber tokens de validação e lembretes de contas perto do vencimento.</p>`
+        : `<p style="margin:0 0 12px;">Hello, <strong>${safeName}</strong>!</p>
+           <p style="margin:0;">Your <strong>Money Dashs</strong> SMTP mail server is working properly. You can now receive verification tokens and upcoming bill reminders.</p>`,
+      'Money Dashs • GTS - Global Tech Software'
+    );
+
+    await mail.transporter.sendMail({
+      from: mail.from,
+      to: normalizedEmail,
+      subject: isPT ? 'Teste de E-mail — Money Dashs' : 'Email Test — Money Dashs',
+      text: isPT
+        ? 'Seu servidor SMTP do Money Dashs está configurado e funcionando corretamente.'
+        : 'Your Money Dashs SMTP server is configured and working properly.',
+      html,
+    });
+
+    return res.json({
+      success: true,
+      message: isPT ? 'E-mail de teste enviado com sucesso!' : 'Test email sent successfully!',
+    });
+  } catch (err: any) {
+    console.error('[API /api/email/test] Error:', err?.message || err);
+    return res.status(500).json({
+      success: false,
+      error: 'Falha ao enviar e-mail de teste. Verifique as configurações SMTP.',
+    });
+  }
+});
+
 // Health check
 app.get('/api/health', (req, res) => {
+  const smtp = getSmtpConfig();
   res.json({
     status: 'ok',
     pluggyReady: Boolean(PLUGGY_CLIENT_ID && PLUGGY_CLIENT_SECRET),
+    smtpReady: smtp.configured,
     webhookEndpoint: '/api/webhooks/pluggy',
     timestamp: new Date().toISOString(),
   });

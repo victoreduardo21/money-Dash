@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { Subscription, Currency, Language } from '../types';
 import { api } from '../services/api';
 import { useTranslation } from '../translations';
+import CategorySelect from '../components/CategorySelect';
 import { 
     Plus, 
     RefreshCw, 
@@ -21,6 +22,10 @@ interface SubscriptionsProps {
     language: Language;
     selectedCurrency: Currency;
     token: string;
+    customCategories?: string[];
+    categoryRenames?: Record<string, string>;
+    onAddCustomCategory?: (name: string) => Promise<void> | void;
+    onRenameCategory?: (oldName: string, newName: string) => Promise<void> | void;
 }
 
 const CATEGORIES_PT = [
@@ -35,7 +40,11 @@ const Subscriptions: React.FC<SubscriptionsProps> = ({
     subscriptions, 
     language, 
     selectedCurrency, 
-    token 
+    token,
+    customCategories,
+    categoryRenames,
+    onAddCustomCategory,
+    onRenameCategory
 }) => {
     const t = useTranslation(language);
     const [isModalOpen, setIsModalOpen] = useState(false);
@@ -230,13 +239,17 @@ const Subscriptions: React.FC<SubscriptionsProps> = ({
                             </div>
                             <div>
                                 <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1 ml-1">{t('category')}</label>
-                                <select 
-                                    value={category} 
-                                    onChange={e => setCategory(e.target.value)}
-                                    className="w-full px-4 py-3 rounded-xl border border-gray-100 dark:border-gray-700 bg-gray-50 dark:bg-slate-900 text-gray-900 dark:text-white font-bold outline-none focus:ring-2 focus:ring-indigo-500 transition-all appearance-none"
-                                >
-                                    {categories.map(cat => <option key={cat} value={cat}>{cat}</option>)}
-                                </select>
+                                <CategorySelect
+                                    value={category}
+                                    onChange={setCategory}
+                                    baseCategories={categories}
+                                    customCategories={customCategories}
+                                    categoryRenames={categoryRenames}
+                                    onAddCustomCategory={onAddCustomCategory}
+                                    onRenameCategory={onRenameCategory}
+                                    language={language}
+                                    className="w-full px-4 py-3 rounded-xl border border-gray-100 dark:border-gray-700 bg-gray-50 dark:bg-slate-900 text-gray-900 dark:text-white font-bold outline-none focus:ring-2 focus:ring-indigo-500 transition-all"
+                                />
                             </div>
                             <div className="grid grid-cols-2 gap-4">
                                 <div>

@@ -20,6 +20,7 @@ import {
   Link2,
   ExternalLink
 } from 'lucide-react';
+import CategorySelect from '../components/CategorySelect';
 
 interface WishlistProps {
   items: WishlistItem[];
@@ -33,6 +34,10 @@ interface WishlistProps {
   language: Language;
   selectedCurrency: Currency;
   onCurrencyChange: (currency: Currency) => void;
+  customCategories?: string[];
+  categoryRenames?: Record<string, string>;
+  onAddCustomCategory?: (name: string) => Promise<void> | void;
+  onRenameCategory?: (oldName: string, newName: string) => Promise<void> | void;
 }
 
 const CATEGORIES = [
@@ -57,7 +62,11 @@ export const Wishlist: React.FC<WishlistProps> = ({
   onRecordExpense,
   language,
   selectedCurrency,
-  onCurrencyChange
+  onCurrencyChange,
+  customCategories,
+  categoryRenames,
+  onAddCustomCategory,
+  onRenameCategory
 }) => {
   const isPT = language === 'pt-BR';
 
@@ -506,15 +515,18 @@ export const Wishlist: React.FC<WishlistProps> = ({
           </div>
 
           <div className="lg:col-span-2">
-            <select
+            <CategorySelect
               value={quickCategory}
-              onChange={e => setQuickCategory(e.target.value)}
+              onChange={setQuickCategory}
+              baseCategories={CATEGORIES}
+              customCategories={customCategories}
+              categoryRenames={categoryRenames}
+              onAddCustomCategory={onAddCustomCategory}
+              onRenameCategory={onRenameCategory}
+              language={language}
+              compact
               className="w-full px-3 py-2.5 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500"
-            >
-              {CATEGORIES.map(cat => (
-                <option key={cat} value={cat}>{cat}</option>
-              ))}
-            </select>
+            />
           </div>
 
           <div className="lg:col-span-1">
@@ -1053,15 +1065,17 @@ export const Wishlist: React.FC<WishlistProps> = ({
                   <label className="text-xs font-extrabold text-slate-700 dark:text-slate-300 block mb-1.5">
                     {isPT ? 'Categoria' : 'Category'}
                   </label>
-                  <select
+                  <CategorySelect
                     value={modalCategory}
-                    onChange={e => setModalCategory(e.target.value)}
+                    onChange={setModalCategory}
+                    baseCategories={CATEGORIES}
+                    customCategories={customCategories}
+                    categoryRenames={categoryRenames}
+                    onAddCustomCategory={onAddCustomCategory}
+                    onRenameCategory={onRenameCategory}
+                    language={language}
                     className="w-full px-3 py-3 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  >
-                    {CATEGORIES.map(cat => (
-                      <option key={cat} value={cat}>{cat}</option>
-                    ))}
-                  </select>
+                  />
                 </div>
 
                 <div>

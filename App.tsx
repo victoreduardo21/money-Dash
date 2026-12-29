@@ -32,6 +32,21 @@ import Credits from './pages/Credits';
 import Subscriptions from './pages/Subscriptions';
 import Wishlist from './pages/Wishlist';
 import SalaryBudget from './pages/SalaryBudget';
+import {
+  loadLocalCustomCategories,
+  loadLocalCategoryRenames,
+  saveLocalCategoryPrefs,
+} from './utils/categories';
+import {
+  EMAIL_ALERT_DEDUP_KEY,
+  PUSH_DEDUP_KEY,
+  getAlreadySentToday,
+  getPushDaysBefore,
+  getUpcomingBillAlerts,
+  isPushNotificationEnabled,
+  markSentToday,
+  showLocalPushNotification,
+} from './utils/notifications';
 
 const App: React.FC = () => {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
@@ -66,6 +81,8 @@ const App: React.FC = () => {
   const [isTourOpen, setIsTourOpen] = useState(false);
   const [isWhatsAppModalOpen, setIsWhatsAppModalOpen] = useState(false);
   const [isInstallAppModalOpen, setIsInstallAppModalOpen] = useState(false);
+  const [customCategories, setCustomCategories] = useState<string[]>(() => loadLocalCustomCategories());
+  const [categoryRenames, setCategoryRenames] = useState<Record<string, string>>(() => loadLocalCategoryRenames());
 
   // Auto-start onboarding tour for new users on log in
   useEffect(() => {
@@ -136,6 +153,20 @@ const App: React.FC = () => {
                 const userData = { ...docSnap.data(), id: docSnap.id } as User;
                 setCurrentUser(userData);
                 if (userData.language) setLanguage(userData.language);
+                if (Array.isArray(userData.customCategories)) {
+                  setCustomCategories(userData.customCategories);
+                  saveLocalCategoryPrefs(
+                    userData.customCategories,
+                    userData.categoryRenames || loadLocalCategoryRenames()
+                  );
+                }
+                if (userData.categoryRenames && typeof userData.categoryRenames === 'object') {
+                  setCategoryRenames(userData.categoryRenames);
+                  saveLocalCategoryPrefs(
+                    Array.isArray(userData.customCategories) ? userData.customCategories : loadLocalCustomCategories(),
+                    userData.categoryRenames
+                  );
+                }
             }
         });
       } else {
@@ -308,15 +339,11 @@ const App: React.FC = () => {
         snap.docChanges().forEach((change) => {
           if (change.type === 'added') {
             const data = change.doc.data();
-            const isPushEnabled = localStorage.getItem('gts_device_notifications') === 'true';
-            if (isPushEnabled && 'Notification' in window && Notification.permission === 'granted') {
-              try {
-                new Notification(data.title || 'Novo Alerta do Sistema', {
-                  body: data.message || '',
-                });
-              } catch (e) {
-                console.error("Erro ao disparar notificação local:", e);
-              }
+            if (isPushNotificationEnabled()) {
+              showLocalPushNotification(data.title || 'Novo Alerta do Sistema', {
+                body: data.message || '',
+                tag: `gts-sys-${change.doc.id}`,
+              });
             }
           }
         });
@@ -895,6 +922,164 @@ const App: React.FC = () => {
     }
   };
 
+  const handleAddCustomCategory = useCallback(async (newName: string) => {
+    const clean = String(newName || '').trim().slice(0, 60);
+    if (!clean) return;
+    setCustomCategories((prev) => {
+      if (prev.some((c) => c.toLowerCase() === clean.toLowerCase())) return prev;
+      const next = [...prev, clean];
+      saveLocalCategoryPrefs(next, categoryRenames);
+      if (token) {
+        api.updateUser(token, { customCategories: next }).catch(() => {});
+      }
+      return next;
+    });
+    setToast({
+      id: Date.now().toString(),
+      message: language === 'pt-BR' ? `Categoria "${clean}" adicionada!` : `Category "${clean}" added!`,
+      type: 'success',
+    });
+  }, [categoryRenames, token, language]);
+
+  const handleRenameCategory = useCallback(async (oldName: string, newName: string) => {
+    const oldClean = String(oldName || '').trim();
+    const newClean = String(newName || '').trim().slice(0, 60);
+    if (!oldClean || !newClean || oldClean === newClean) return;
+
+    const isCustom = customCategories.some((c) => c.toLowerCase() === oldClean.toLowerCase());
+    let nextCustom = customCategories;
+    let nextRenames = { ...categoryRenames };
+
+    if (isCustom) {
+      nextCustom = customCategories.map((c) =>
+        c.toLowerCase() === oldClean.toLowerCase() ? newClean : c
+      );
+      setCustomCategories(nextCustom);
+    } else {
+      const originalKey =
+        Object.keys(categoryRenames).find((k) => categoryRenames[k] === oldClean) || oldClean;
+      nextRenames[originalKey] = newClean;
+      setCategoryRenames(nextRenames);
+    }
+
+    saveLocalCategoryPrefs(nextCustom, nextRenames);
+    if (token) {
+      api.updateUser(token, {
+        customCategories: nextCustom,
+        categoryRenames: nextRenames,
+      }).catch(() => {});
+    }
+
+    setToast({
+      id: Date.now().toString(),
+      message: language === 'pt-BR'
+        ? `Categoria "${oldClean}" renomeada para "${newClean}".`
+        : `Category "${oldClean}" renamed to "${newClean}".`,
+      type: 'success',
+    });
+  }, [customCategories, categoryRenames, token, language]);
+
+  // Automatic daily-deduplicated push & email alerts for upcoming bills
+  useEffect(() => {
+    if (!token || !isAuthReady || !currentUser) return;
+
+    const hasItems =
+      tasks.length > 0 || subscriptions.length > 0 || creditCards.length > 0;
+    if (!hasItems) return;
+
+    const isPT = language === 'pt-BR';
+
+    // 1. Device / Mobile Push Notifications
+    if (isPushNotificationEnabled()) {
+      const daysBefore = currentUser.pushNotificationsDaysBefore || getPushDaysBefore();
+      const alerts = getUpcomingBillAlerts({
+        tasks,
+        subscriptions,
+        creditCards,
+        creditTransactions,
+        daysBefore,
+        language,
+      });
+      const alreadySent = getAlreadySentToday(PUSH_DEDUP_KEY);
+      const pending = alerts.filter((a) => !alreadySent.includes(a.id));
+
+      if (pending.length > 0) {
+        markSentToday(PUSH_DEDUP_KEY, pending.map((p) => p.id));
+        const first = pending[0];
+        const whenText =
+          first.daysLeft < 0
+            ? isPT ? 'atrasada' : 'overdue'
+            : first.daysLeft === 0
+              ? isPT ? 'vence hoje' : 'due today'
+              : isPT ? `vence em ${first.daysLeft} dia(s)` : `due in ${first.daysLeft} day(s)`;
+
+        const title =
+          pending.length === 1
+            ? isPT ? `Conta perto de pagar: ${first.title}` : `Upcoming bill: ${first.title}`
+            : isPT
+              ? `Você tem ${pending.length} contas perto do vencimento`
+              : `You have ${pending.length} upcoming bills`;
+
+        const body =
+          pending.length === 1
+            ? `${first.title} — ${whenText}${first.amountLabel ? ` (${first.amountLabel})` : ''}.`
+            : `${first.title} (${whenText})${pending.length > 1 ? ` +${pending.length - 1} outra(s)` : ''}.`;
+
+        showLocalPushNotification(title, {
+          body,
+          tag: 'gts-upcoming-bills',
+          data: { url: '/' },
+        });
+      }
+    }
+
+    // 2. Optional Daily Email Summary Alert via SMTP
+    if (currentUser.emailNotifications && currentUser.email) {
+      const emailDays = currentUser.emailNotificationsDaysAndBefore || 3;
+      const emailAlerts = getUpcomingBillAlerts({
+        tasks,
+        subscriptions,
+        creditCards,
+        creditTransactions,
+        daysBefore: emailDays,
+        language,
+      });
+      const alreadyEmailed = getAlreadySentToday(EMAIL_ALERT_DEDUP_KEY);
+      const pendingEmail = emailAlerts.filter((a) => !alreadyEmailed.includes(a.id));
+
+      if (pendingEmail.length > 0) {
+        markSentToday(EMAIL_ALERT_DEDUP_KEY, pendingEmail.map((p) => p.id));
+        fetch('/api/email/send-bill-alert', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: currentUser.email,
+            name: currentUser.name,
+            items: pendingEmail.map((a) => ({
+              title: a.title,
+              dueDate: a.dueDate,
+              daysLeft: a.daysLeft,
+              amountLabel: a.amountLabel || '',
+            })),
+            language,
+          }),
+        }).catch(() => {});
+      }
+    }
+  }, [
+    token,
+    isAuthReady,
+    currentUser?.email,
+    currentUser?.emailNotifications,
+    currentUser?.emailNotificationsDaysAndBefore,
+    currentUser?.pushNotificationsDaysBefore,
+    tasks,
+    subscriptions,
+    creditCards,
+    creditTransactions,
+    language,
+  ]);
+
   if (!isAuthReady) return (
       <div className="flex items-center justify-center h-screen bg-slate-900">
           <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-blue-500"></div>
@@ -944,7 +1129,7 @@ const App: React.FC = () => {
 
         <main className="flex-1 overflow-x-hidden overflow-y-auto w-full p-4 md:p-6 lg:p-8 pb-28 md:pb-8 no-scrollbar max-w-full">
             {activePage === 'Dashboard' && <Dashboard transactions={transactions} creditTransactions={creditTransactions} subscriptions={subscriptions} investments={investments} goals={goals} setActivePage={setActivePage} onEditTransaction={(t) => { setEditingTransaction(t); setIsTransactionModalOpen(true); }} onDeleteTransaction={async (id) => { await api.deleteTransaction(id, token); }} onNewTransaction={() => setIsTransactionModalOpen(true)} onOpenTransfer={() => setIsTransferModalOpen(true)} searchQuery={searchQuery} language={language} selectedCurrency={selectedCurrency} onCurrencyChange={setSelectedCurrency} currentUser={currentUser} />}
-            {activePage === 'Transações' && <Transactions transactions={transactions} onOpenModal={(t) => { setEditingTransaction(t); setIsTransactionModalOpen(true); }} onDeleteTransaction={async (id) => { await api.deleteTransaction(id, token); }} searchQuery={searchQuery} language={language} selectedCurrency={selectedCurrency} onCurrencyChange={setSelectedCurrency} currentUser={currentUser} />}
+            {activePage === 'Transações' && <Transactions transactions={transactions} onOpenModal={(t) => { setEditingTransaction(t); setIsTransactionModalOpen(true); }} onDeleteTransaction={async (id) => { await api.deleteTransaction(id, token); }} searchQuery={searchQuery} language={language} selectedCurrency={selectedCurrency} onCurrencyChange={setSelectedCurrency} currentUser={currentUser} customCategories={customCategories} categoryRenames={categoryRenames} />}
             {activePage === 'Metas' && (
                 <Goals 
                     goals={goals} 
@@ -1027,8 +1212,8 @@ const App: React.FC = () => {
             )}
             {activePage === 'Relatórios' && <Reports transactions={transactions} creditTransactions={creditTransactions} investments={investments} goals={goals} subscriptions={subscriptions} language={language} selectedCurrency={selectedCurrency} onCurrencyChange={setSelectedCurrency} currentUser={currentUser} />}
             {activePage === 'Insights' && <AIInsights transactions={transactions} investments={investments} creditCards={creditCards} creditTransactions={creditTransactions} currentUser={currentUser} aiConversation={aiConversation} token={token || ''} />}
-            {activePage === 'Créditos' && <Credits creditCards={creditCards} creditTransactions={creditTransactions} language={language} selectedCurrency={selectedCurrency} onCurrencyChange={setSelectedCurrency} token={token || ''} currentUser={currentUser} />}
-            {activePage === 'Assinaturas' && <Subscriptions subscriptions={subscriptions} language={language} selectedCurrency={selectedCurrency} token={token || ''} />}
+            {activePage === 'Créditos' && <Credits creditCards={creditCards} creditTransactions={creditTransactions} language={language} selectedCurrency={selectedCurrency} onCurrencyChange={setSelectedCurrency} token={token || ''} currentUser={currentUser} customCategories={customCategories} categoryRenames={categoryRenames} onAddCustomCategory={handleAddCustomCategory} onRenameCategory={handleRenameCategory} />}
+            {activePage === 'Assinaturas' && <Subscriptions subscriptions={subscriptions} language={language} selectedCurrency={selectedCurrency} token={token || ''} customCategories={customCategories} categoryRenames={categoryRenames} onAddCustomCategory={handleAddCustomCategory} onRenameCategory={handleRenameCategory} />}
             {activePage === 'Lista de Desejos' && (
               <Wishlist
                 items={wishlistItems}
@@ -1042,6 +1227,10 @@ const App: React.FC = () => {
                 language={language}
                 selectedCurrency={selectedCurrency}
                 onCurrencyChange={setSelectedCurrency}
+                customCategories={customCategories}
+                categoryRenames={categoryRenames}
+                onAddCustomCategory={handleAddCustomCategory}
+                onRenameCategory={handleRenameCategory}
               />
             )}
             {activePage === 'Salário & Custos' && (
@@ -1052,6 +1241,10 @@ const App: React.FC = () => {
                 language={language}
                 selectedCurrency={selectedCurrency}
                 onCurrencyChange={setSelectedCurrency}
+                customCategories={customCategories}
+                categoryRenames={categoryRenames}
+                onAddCustomCategory={handleAddCustomCategory}
+                onRenameCategory={handleRenameCategory}
               />
             )}
             {activePage === 'Configurações' && currentUser && (
@@ -1113,7 +1306,11 @@ const App: React.FC = () => {
             }
         }} 
         transaction={editingTransaction} 
-        language={language} 
+        language={language}
+        customCategories={customCategories}
+        categoryRenames={categoryRenames}
+        onAddCustomCategory={handleAddCustomCategory}
+        onRenameCategory={handleRenameCategory}
       />
       <TransferModal isOpen={isTransferModalOpen} onClose={() => setIsTransferModalOpen(false)} onSaveTransfer={handleSaveTransfer} />
       <PlanSelectionModal isOpen={isPlanModalOpen} onClose={() => setIsPlanModalOpen(false)} onConfirmUpgrade={handleUpdatePlan} currentPlan={currentUser?.plan || 'FREE'} />

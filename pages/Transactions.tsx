@@ -6,6 +6,7 @@ import { PersonalTransaction, Currency, Language, TransactionType, User } from '
 import { useTranslation } from '../translations';
 import { 
   FileDown, 
+  FileSpreadsheet,
   Filter, 
   Calendar, 
   X, 
@@ -15,6 +16,8 @@ import {
   RotateCw,
   Search
 } from 'lucide-react';
+import { buildCategoryList } from '../utils/categories';
+import { exportTransactionsToExcel } from '../utils/excelExport';
 
 interface TransactionsProps {
     transactions: PersonalTransaction[];
@@ -25,6 +28,8 @@ interface TransactionsProps {
     selectedCurrency: Currency;
     onCurrencyChange: (currency: Currency) => void;
     currentUser?: User | null;
+    customCategories?: string[];
+    categoryRenames?: Record<string, string>;
 }
 
 const CATEGORIES_PT = [
@@ -100,7 +105,9 @@ const Transactions: React.FC<TransactionsProps> = ({
   language, 
   selectedCurrency, 
   onCurrencyChange,
-  currentUser
+  currentUser,
+  customCategories = [],
+  categoryRenames = {}
 }) => {
   const t = useTranslation(language);
   const langKey = language === 'pt-BR' ? 'pt-BR' : 'en';
@@ -114,7 +121,11 @@ const Transactions: React.FC<TransactionsProps> = ({
   const [isGenerating, setIsGenerating] = useState(false);
   const [showFilters, setShowFilters] = useState(true);
 
-  const categories = language === 'pt-BR' ? CATEGORIES_PT : CATEGORIES_EN;
+  const categories = useMemo(() => {
+    const base = language === 'pt-BR' ? CATEGORIES_PT : CATEGORIES_EN;
+    const fromTxs = transactions.map((tx) => tx.category).filter(Boolean);
+    return buildCategoryList(base, customCategories, categoryRenames, fromTxs);
+  }, [language, transactions, customCategories, categoryRenames]);
 
   // Filter Logic
   const filteredTransactions = useMemo(() => {
@@ -179,6 +190,20 @@ const Transactions: React.FC<TransactionsProps> = ({
     setEndDate('');
     setFilterCategory('ALL');
     setFilterType('ALL');
+  };
+
+  const handleDownloadExcel = () => {
+    exportTransactionsToExcel({
+      transactions: filteredTransactions,
+      totals,
+      currency: selectedCurrency,
+      language,
+      startDate,
+      endDate,
+      filterCategory,
+      filterType,
+      userName: currentUser?.name,
+    });
   };
 
   // Safe accent string normalization or text conversion for PDF output
@@ -574,11 +599,21 @@ const Transactions: React.FC<TransactionsProps> = ({
                           </button>
                       )}
 
+                      {/* EXPORT EXCEL BUTTON */}
+                      <button
+                          type="button"
+                          onClick={handleDownloadExcel}
+                          className="flex items-center justify-center bg-teal-600 dark:bg-teal-700 hover:bg-teal-700 dark:hover:bg-teal-800 text-white px-5 py-2.5 rounded-xl text-xs font-black transition-all shadow-md gap-2 w-full sm:w-auto cursor-pointer"
+                      >
+                          <FileSpreadsheet className="w-4 h-4 text-white" />
+                          {language === 'pt-BR' ? 'Exportar Excel (.xlsx)' : 'Export Excel (.xlsx)'}
+                      </button>
+
                       {/* EXPORT ADVANCED PDF BUTTON */}
                       <button 
                           onClick={handleDownloadPDF}
                           disabled={isGenerating}
-                          className="flex items-center justify-center bg-emerald-600 dark:bg-emerald-700 hover:bg-emerald-700 dark:hover:bg-emerald-800 disabled:opacity-70 text-white px-5 py-2.5 rounded-xl text-xs font-black transition-all shadow-md gap-2 w-full sm:w-auto"
+                          className="flex items-center justify-center bg-emerald-600 dark:bg-emerald-700 hover:bg-emerald-700 dark:hover:bg-emerald-800 disabled:opacity-70 text-white px-5 py-2.5 rounded-xl text-xs font-black transition-all shadow-md gap-2 w-full sm:w-auto cursor-pointer"
                       >
                           {isGenerating ? (
                               <>

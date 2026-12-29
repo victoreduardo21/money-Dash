@@ -12,7 +12,14 @@ import { WhatsAppIcon } from '../components/icons/WhatsAppIcon';
 import { useTranslation } from '../translations';
 import { auth } from '../services/firebase';
 import { RecaptchaVerifier, linkWithPhoneNumber, PhoneAuthProvider, PhoneMultiFactorGenerator } from 'firebase/auth';
-import { CheckCircleIcon, Mail, BellRing, Smartphone, Download, MessageCircle, ExternalLink } from 'lucide-react';
+import { CheckCircleIcon, Mail, BellRing, Smartphone, Download, MessageCircle, ExternalLink, ShieldCheck, Send } from 'lucide-react';
+import {
+    getPushDaysBefore,
+    isPushNotificationEnabled,
+    setPushDaysBefore,
+    setPushNotificationEnabled,
+    showLocalPushNotification,
+} from '../utils/notifications';
 
 const ADMIN_EMAIL = 'eduardopontesdias@outlook.com'; 
 
@@ -69,7 +76,269 @@ const Settings: React.FC<SettingsProps> = ({
   const [isVerifying, setIsVerifying] = useState(false);
   const [error, setError] = useState('');
 
+  // Push & SMTP Email states
+  const [pushEnabled, setPushEnabled] = useState(false);
+  const [pushDays, setPushDays] = useState<number>(3);
+  const [pushFeedback, setPushFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const [smtpStatus, setSmtpStatus] = useState<{ configured: boolean; host?: string | null; missingEnvVars?: string[] } | null>(null);
+  const [emailAlertsEnabled, setEmailAlertsEnabled] = useState<boolean>(Boolean(currentUser.emailNotifications));
+  const [emailAlertDays, setEmailAlertDays] = useState<number>(currentUser.emailNotificationsDaysAndBefore || 3);
+  const [emailTokenSent, setEmailTokenSent] = useState(false);
+  const [emailCode, setEmailCode] = useState('');
+  const [emailBusy, setEmailBusy] = useState(false);
+  const [emailFeedback, setEmailFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [localEmailVerified, setLocalEmailVerified] = useState<boolean>(Boolean(currentUser.emailVerified));
+
   const isAdmin = currentUser.role === 'admin' || currentUser.email === ADMIN_EMAIL || currentUser.email === 'gtsglobaltech01@gmail.com';
+  const isPT = language === 'pt-BR';
+
+  useEffect(() => {
+    setPushEnabled(isPushNotificationEnabled());
+    setPushDays(currentUser.pushNotificationsDaysBefore || getPushDaysBefore());
+    setEmailAlertsEnabled(Boolean(currentUser.emailNotifications));
+    setEmailAlertDays(currentUser.emailNotificationsDaysAndBefore || 3);
+    setLocalEmailVerified(Boolean(currentUser.emailVerified));
+  }, [currentUser.pushNotificationsDaysBefore, currentUser.emailNotifications, currentUser.emailNotificationsDaysAndBefore, currentUser.emailVerified]);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/email/status')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data) setSmtpStatus(data);
+      })
+      .catch(() => {
+        if (active) setSmtpStatus({ configured: false });
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleTogglePush = async () => {
+    setPushFeedback(null);
+    if (!('Notification' in window)) {
+      setPushFeedback({
+        type: 'err',
+        text: isPT ? 'Seu navegador não suporta notificações push.' : 'Your browser does not support push notifications.',
+      });
+      return;
+    }
+
+    if (Notification.permission === 'default') {
+      const permission = await Notification.requestPermission();
+      if (permission === 'granted') {
+        setPushNotificationEnabled(true);
+        setPushEnabled(true);
+        await showLocalPushNotification(
+          isPT ? 'Notificações Ativas!' : 'Notifications Enabled!',
+          {
+            body: isPT
+              ? 'Você receberá avisos no celular ou PC quando uma conta estiver perto de vencer.'
+              : 'You will receive alerts on mobile or desktop when a bill is due soon.',
+            tag: 'gts-push-welcome',
+          }
+        );
+        setPushFeedback({
+          type: 'ok',
+          text: isPT ? 'Notificações ativadas com sucesso.' : 'Notifications enabled.',
+        });
+      } else {
+        setPushNotificationEnabled(false);
+        setPushEnabled(false);
+        setPushFeedback({
+          type: 'err',
+          text: isPT ? 'Permissão negada no navegador.' : 'Permission denied in browser.',
+        });
+      }
+    } else if (Notification.permission === 'denied') {
+      setPushNotificationEnabled(false);
+      setPushEnabled(false);
+      setPushFeedback({
+        type: 'err',
+        text: isPT
+          ? 'Permissão bloqueada no navegador. Libere nas configurações do site para ativar.'
+          : 'Notifications are blocked. Allow them in your browser site settings.',
+      });
+    } else {
+      const nextVal = !pushEnabled;
+      setPushNotificationEnabled(nextVal);
+      setPushEnabled(nextVal);
+      if (nextVal) {
+        await showLocalPushNotification(
+          isPT ? 'Notificações Reativadas!' : 'Notifications Re-enabled!',
+          {
+            body: isPT
+              ? 'Os alertas de contas perto do vencimento estão ativos.'
+              : 'Upcoming bill alerts are active.',
+            tag: 'gts-push-reactivated',
+          }
+        );
+      }
+      setPushFeedback({
+        type: 'ok',
+        text: nextVal
+          ? isPT ? 'Notificações ativadas.' : 'Notifications enabled.'
+          : isPT ? 'Notificações pausadas.' : 'Notifications paused.',
+      });
+    }
+  };
+
+  const handleTestPush = async () => {
+    setPushFeedback(null);
+    const ok = await showLocalPushNotification(
+      isPT ? 'Lembrete de Teste — Money Dashs' : 'Test Reminder — Money Dashs',
+      {
+        body: isPT
+          ? 'Tudo certo! Você receberá alertas assim quando suas contas estiverem próximas do vencimento.'
+          : 'All set! You will receive alerts like this before bills are due.',
+        tag: 'gts-push-test',
+      }
+    );
+    setPushFeedback(
+      ok
+        ? { type: 'ok', text: isPT ? 'Notificação de teste disparada.' : 'Test notification sent.' }
+        : { type: 'err', text: isPT ? 'Não foi possível exibir a notificação.' : 'Could not display notification.' }
+    );
+  };
+
+  const handlePushDaysChange = async (days: number) => {
+    setPushDays(days);
+    setPushDaysBefore(days);
+    if (auth.currentUser) {
+      try {
+        await api.updateUser(auth.currentUser.uid, { pushNotificationsDaysBefore: days });
+      } catch {
+        // fallback already stored locally
+      }
+    }
+  };
+
+  const handleSendEmailToken = async () => {
+    setEmailFeedback(null);
+    setEmailBusy(true);
+    try {
+      const res = await fetch('/api/email/send-verification', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: currentUser.email,
+          name: currentUser.name,
+          purpose: isPT ? 'validação de e-mail da conta' : 'account email verification',
+          language,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setEmailFeedback({ type: 'err', text: data.error || (isPT ? 'Erro ao enviar código.' : 'Failed to send code.') });
+        return;
+      }
+      setEmailTokenSent(true);
+      setEmailFeedback({
+        type: 'ok',
+        text: data.message || (isPT ? 'Token enviado para o seu e-mail.' : 'Token sent to your email.'),
+      });
+    } catch {
+      setEmailFeedback({ type: 'err', text: isPT ? 'Erro de conexão com o servidor.' : 'Server connection error.' });
+    } finally {
+      setEmailBusy(false);
+    }
+  };
+
+  const handleVerifyEmailToken = async () => {
+    const cleanCode = emailCode.replace(/\D/g, '');
+    if (cleanCode.length !== 6) {
+      setEmailFeedback({ type: 'err', text: isPT ? 'Digite os 6 dígitos do token.' : 'Enter the 6-digit token.' });
+      return;
+    }
+    setEmailFeedback(null);
+    setEmailBusy(true);
+    try {
+      const res = await fetch('/api/email/verify-code', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: currentUser.email, code: cleanCode, language }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setEmailFeedback({ type: 'err', text: data.error || (isPT ? 'Código inválido.' : 'Invalid code.') });
+        return;
+      }
+      if (auth.currentUser) {
+        await api.updateUser(auth.currentUser.uid, { emailVerified: true });
+      }
+      setLocalEmailVerified(true);
+      setEmailTokenSent(false);
+      setEmailCode('');
+      setEmailFeedback({
+        type: 'ok',
+        text: isPT ? 'E-mail validado com sucesso!' : 'Email verified successfully!',
+      });
+    } catch {
+      setEmailFeedback({ type: 'err', text: isPT ? 'Erro ao validar token.' : 'Error verifying token.' });
+    } finally {
+      setEmailBusy(false);
+    }
+  };
+
+  const handleToggleEmailAlerts = async () => {
+    const nextVal = !emailAlertsEnabled;
+    setEmailAlertsEnabled(nextVal);
+    setEmailFeedback(null);
+    if (auth.currentUser) {
+      try {
+        await api.updateUser(auth.currentUser.uid, {
+          emailNotifications: nextVal,
+          emailNotificationsDaysAndBefore: emailAlertDays,
+        });
+        setEmailFeedback({
+          type: 'ok',
+          text: nextVal
+            ? isPT ? 'Alertas de vencimento por e-mail ativados.' : 'Email bill alerts enabled.'
+            : isPT ? 'Alertas por e-mail desativados.' : 'Email bill alerts disabled.',
+        });
+      } catch {
+        setEmailFeedback({ type: 'err', text: isPT ? 'Erro ao salvar preferência.' : 'Failed to save preference.' });
+      }
+    }
+  };
+
+  const handleEmailAlertDaysChange = async (days: number) => {
+    setEmailAlertDays(days);
+    if (auth.currentUser) {
+      try {
+        await api.updateUser(auth.currentUser.uid, { emailNotificationsDaysAndBefore: days });
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  const handleSendTestEmail = async () => {
+    setEmailFeedback(null);
+    setEmailBusy(true);
+    try {
+      const res = await fetch('/api/email/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: currentUser.email, name: currentUser.name, language }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setEmailFeedback({ type: 'err', text: data.error || (isPT ? 'Falha no envio de teste.' : 'Test send failed.') });
+        return;
+      }
+      setEmailFeedback({
+        type: 'ok',
+        text: data.message || (isPT ? 'E-mail de teste enviado!' : 'Test email sent!'),
+      });
+    } catch {
+      setEmailFeedback({ type: 'err', text: isPT ? 'Erro de conexão ao testar e-mail.' : 'Connection error testing email.' });
+    } finally {
+      setEmailBusy(false);
+    }
+  };
 
   useEffect(() => {
     setFormData({
@@ -512,73 +781,196 @@ const Settings: React.FC<SettingsProps> = ({
               <div className="flex items-center justify-between"><div><p className="font-bold text-gray-800 dark:text-white">{t('darkMode')}</p></div><button onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} className={`w-14 h-8 rounded-full transition-all border-2 flex items-center ${theme === 'dark' ? 'bg-blue-600 border-blue-600' : 'bg-gray-200 border-gray-300'}`}><span className={`w-6 h-6 bg-white rounded-full transition-all shadow-md flex items-center justify-center ${theme === 'dark' ? 'translate-x-6' : 'translate-x-0'}`}>{theme === 'dark' ? <MoonIcon className="h-3 w-3 text-blue-600" /> : <SunIcon className="h-3 w-3 text-yellow-500" />}</span></button></div>
               <div className="flex items-center justify-between border-t pt-6 dark:border-gray-700"><div><p className="font-bold text-gray-800 dark:text-white">{t('language')}</p></div><div className="bg-gray-100 dark:bg-gray-700 p-1 rounded-full border dark:border-gray-600"><button onClick={() => onLanguageChange('pt-BR')} className={`px-3 py-1 rounded-full text-xs font-bold ${language === 'pt-BR' ? 'bg-white dark:bg-gray-600 text-blue-600 shadow-sm' : 'text-gray-400'}`}>PT-BR</button><button onClick={() => onLanguageChange('en-US')} className={`px-3 py-1 rounded-full text-xs font-bold ${language === 'en-US' ? 'bg-white dark:bg-gray-600 text-blue-600 shadow-sm' : 'text-gray-400'}`}>EN-US</button></div></div>
               
-              {/* Seção de Notificações de Dispositivo */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between border-t pt-6 dark:border-gray-700 gap-4">
-                  <div>
-                      <p className="font-bold text-gray-800 dark:text-white flex items-center gap-1.5">
-                          <BellRing className="w-4 h-4 text-blue-600" /> 
-                          {language === 'pt-BR' ? 'Notificações no Dispositivo' : 'Device Notifications'}
-                      </p>
-                      <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                          {language === 'pt-BR' 
-                            ? 'Ative para receber avisos e notificações do sistema diretamente no celular ou computador.' 
-                            : 'Enable to receive system warnings and alerts directly on your phone or computer.'}
-                      </p>
+              {/* Seção de Notificações de Dispositivo (Push PWA) */}
+              <div className="border-t pt-6 dark:border-gray-700 space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div>
+                          <p className="font-bold text-gray-800 dark:text-white flex items-center gap-1.5">
+                              <BellRing className="w-4 h-4 text-blue-600" />
+                              {isPT ? 'Notificações Push no Dispositivo' : 'Device Push Notifications'}
+                          </p>
+                          <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                              {isPT
+                                ? 'Receba alertas no celular (PWA) ou PC quando contas, assinaturas ou faturas estiverem perto de vencer.'
+                                : 'Receive alerts on mobile (PWA) or desktop when bills, subscriptions, or invoices are due soon.'}
+                          </p>
+                      </div>
+                      <div className="flex flex-wrap gap-2 items-center shrink-0">
+                          <select
+                              value={pushDays}
+                              onChange={(e) => handlePushDaysChange(Number(e.target.value))}
+                              aria-label={isPT ? 'Avisar quantos dias antes' : 'Alert days before'}
+                              className="px-3 py-2 text-xs font-bold rounded-xl border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 text-gray-700 dark:text-white"
+                          >
+                              <option value={1}>{isPT ? '1 dia antes' : '1 day before'}</option>
+                              <option value={2}>{isPT ? '2 dias antes' : '2 days before'}</option>
+                              <option value={3}>{isPT ? '3 dias antes' : '3 days before'}</option>
+                              <option value={5}>{isPT ? '5 dias antes' : '5 days before'}</option>
+                              <option value={7}>{isPT ? '7 dias antes' : '7 days before'}</option>
+                          </select>
+                          <button
+                              type="button"
+                              onClick={handleTogglePush}
+                              className={`px-4 py-2 text-xs font-bold rounded-xl transition-all cursor-pointer ${
+                                  pushEnabled
+                                  ? 'bg-green-100 text-green-700 dark:bg-green-950/40 dark:text-green-400 border border-green-200 dark:border-green-800'
+                                  : 'bg-blue-600 text-white hover:bg-blue-700 shadow-md'
+                              }`}
+                          >
+                              {pushEnabled
+                                  ? (isPT ? 'Ativo' : 'Enabled')
+                                  : (isPT ? 'Ativar Push' : 'Enable Push')}
+                          </button>
+
+                          {pushEnabled && (
+                              <button
+                                  type="button"
+                                  onClick={handleTestPush}
+                                  className="px-3 py-2 text-xs font-bold bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 text-gray-700 dark:text-white rounded-xl transition-all cursor-pointer"
+                              >
+                                  {isPT ? 'Testar Push' : 'Test Push'}
+                              </button>
+                          )}
+                      </div>
                   </div>
-                  <div className="flex gap-2 items-center">
-                      <button 
-                          onClick={async () => {
-                              if (!('Notification' in window)) {
-                                  alert('Seu navegador não suporta notificações de sistema.');
-                                  return;
-                              }
-                              if (Notification.permission === 'default') {
-                                  const permission = await Notification.requestPermission();
-                                  if (permission === 'granted') {
-                                      localStorage.setItem('gts_device_notifications', 'true');
-                                      new Notification('Notificações Ativas! 🎉', {
-                                          body: 'Excelente! Agora você receberá os avisos do sistema diretamente no seu dispositivo.',
-                                      });
-                                      window.location.reload();
-                                  }
-                              } else if (Notification.permission === 'denied') {
-                                  alert('Permissão de notificações bloqueada no navegador. Por favor, ative nas configurações do seu navegador para este site.');
-                              } else {
-                                  const currentVal = localStorage.getItem('gts_device_notifications') === 'true';
-                                  const newVal = !currentVal;
-                                  localStorage.setItem('gts_device_notifications', newVal ? 'true' : 'false');
-                                  if (newVal) {
-                                      new Notification('Notificações Reativadas! 🚀', {
-                                          body: 'As notificações do sistema voltaram a ficar ativas.',
-                                      });
-                                  }
-                                  window.location.reload();
-                              }
-                          }}
-                          className={`px-4 py-2 text-xs font-bold rounded-xl transition-all ${
-                              ('Notification' in window && Notification.permission === 'granted' && localStorage.getItem('gts_device_notifications') === 'true')
-                              ? 'bg-green-100 text-green-700 dark:bg-green-950/40 dark:text-green-400 border border-green-200' 
-                              : 'bg-blue-600 text-white hover:bg-blue-700 shadow-md'
-                          }`}
+                  {pushFeedback && (
+                      <p className={`text-xs font-semibold ${pushFeedback.type === 'ok' ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
+                          {pushFeedback.text}
+                      </p>
+                  )}
+              </div>
+
+              {/* Seção de E-mail, Validação por Token & Alertas SMTP */}
+              <div className="border-t pt-6 dark:border-gray-700 space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                          <p className="font-bold text-gray-800 dark:text-white flex items-center gap-2">
+                              <Mail className="w-4 h-4 text-indigo-600" />
+                              {isPT ? 'E-mail, Token de Validação & Alertas (SMTP)' : 'Email, Verification Token & Alerts (SMTP)'}
+                          </p>
+                          <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                              {isPT
+                                ? `Conta: ${currentUser.email}`
+                                : `Account: ${currentUser.email}`}
+                          </p>
+                      </div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                          {localEmailVerified ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400">
+                                  <ShieldCheck className="w-3.5 h-3.5" />
+                                  {isPT ? 'E-mail verificado' : 'Email verified'}
+                              </span>
+                          ) : (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400">
+                                  {isPT ? 'Verificação pendente' : 'Verification pending'}
+                              </span>
+                          )}
+                          {smtpStatus && !smtpStatus.configured && (
+                              <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300">
+                                  {isPT ? 'SMTP aguardando variáveis' : 'SMTP env pending'}
+                              </span>
+                          )}
+                      </div>
+                  </div>
+
+                  {smtpStatus && !smtpStatus.configured && (
+                      <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800/60 text-xs text-amber-800 dark:text-amber-300">
+                          {isPT
+                            ? 'Para ativar o envio real de e-mails e tokens, configure SMTP_HOST, SMTP_PORT, SMTP_SECURE, SMTP_USER, SMTP_PASS e SMTP_FROM nas variáveis de ambiente do servidor.'
+                            : 'To enable real email and token delivery, configure SMTP_HOST, SMTP_PORT, SMTP_SECURE, SMTP_USER, SMTP_PASS, and SMTP_FROM in server environment variables.'}
+                      </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2">
+                      <button
+                          type="button"
+                          disabled={emailBusy}
+                          onClick={handleSendEmailToken}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white shadow-sm transition-all cursor-pointer"
                       >
-                          {('Notification' in window && Notification.permission === 'granted' && localStorage.getItem('gts_device_notifications') === 'true')
-                              ? (language === 'pt-BR' ? 'Ativo ●' : 'Enabled ●') 
-                              : (language === 'pt-BR' ? 'Ativar Notificações' : 'Enable Notifications')}
+                          <Send className="w-3.5 h-3.5" />
+                          {isPT
+                            ? (emailTokenSent ? 'Reenviar Token por E-mail' : 'Enviar Token de Validação')
+                            : (emailTokenSent ? 'Resend Token' : 'Send Verification Token')}
                       </button>
 
-                      {('Notification' in window && Notification.permission === 'granted' && localStorage.getItem('gts_device_notifications') === 'true') && (
-                          <button
-                              onClick={() => {
-                                  new Notification('Teste de Alerta GTS 🚀', {
-                                      body: 'Funcionando perfeitamente! Este é o aviso que você receberá.',
-                                  });
-                              }}
-                              className="px-3 py-2 text-xs font-bold bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 text-gray-700 dark:text-white rounded-xl transition-all"
-                          >
-                              {language === 'pt-BR' ? 'Testar' : 'Test'}
-                          </button>
-                      )}
+                      <button
+                          type="button"
+                          disabled={emailBusy}
+                          onClick={handleSendTestEmail}
+                          className="px-3.5 py-2 text-xs font-bold rounded-xl border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 hover:bg-gray-50 dark:hover:bg-gray-600 disabled:opacity-50 text-gray-700 dark:text-white transition-all cursor-pointer"
+                      >
+                          {isPT ? 'Enviar E-mail de Teste' : 'Send Test Email'}
+                      </button>
                   </div>
+
+                  {emailTokenSent && (
+                      <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 space-y-2.5 max-w-sm">
+                          <label className="block text-xs font-bold text-gray-700 dark:text-gray-300">
+                              {isPT ? 'Digite o token de 6 dígitos enviado para seu e-mail:' : 'Enter the 6-digit token sent to your email:'}
+                          </label>
+                          <div className="flex gap-2">
+                              <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  maxLength={6}
+                                  value={emailCode}
+                                  onChange={(e) => setEmailCode(e.target.value.replace(/\D/g, ''))}
+                                  placeholder="000000"
+                                  className="flex-1 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-center font-mono text-base font-bold tracking-[0.3em] text-gray-900 dark:text-white"
+                              />
+                              <button
+                                  type="button"
+                                  disabled={emailBusy || emailCode.length !== 6}
+                                  onClick={handleVerifyEmailToken}
+                                  className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                              >
+                                  {isPT ? 'Validar' : 'Verify'}
+                              </button>
+                          </div>
+                      </div>
+                  )}
+
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2">
+                      <div>
+                          <p className="text-xs font-bold text-gray-700 dark:text-gray-200">
+                              {isPT ? 'Alertas automáticos de vencimento por e-mail' : 'Automatic email reminders for upcoming bills'}
+                          </p>
+                          <p className="text-[11px] text-gray-500 dark:text-gray-400">
+                              {isPT ? 'Envia um resumo diário quando houver contas próximas.' : 'Sends a daily summary when bills are due soon.'}
+                          </p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                          <select
+                              value={emailAlertDays}
+                              onChange={(e) => handleEmailAlertDaysChange(Number(e.target.value))}
+                              className="px-3 py-1.5 text-xs font-bold rounded-xl border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 text-gray-700 dark:text-white"
+                          >
+                              <option value={1}>{isPT ? '1 dia antes' : '1 day before'}</option>
+                              <option value={2}>{isPT ? '2 dias antes' : '2 days before'}</option>
+                              <option value={3}>{isPT ? '3 dias antes' : '3 days before'}</option>
+                              <option value={5}>{isPT ? '5 dias antes' : '5 days before'}</option>
+                              <option value={7}>{isPT ? '7 dias antes' : '7 days before'}</option>
+                          </select>
+                          <button
+                              type="button"
+                              onClick={handleToggleEmailAlerts}
+                              className={`px-4 py-1.5 text-xs font-bold rounded-xl transition-all cursor-pointer ${
+                                  emailAlertsEnabled
+                                  ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800'
+                                  : 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-600'
+                              }`}
+                          >
+                              {emailAlertsEnabled ? (isPT ? 'Ativo' : 'On') : (isPT ? 'Desativado' : 'Off')}
+                          </button>
+                      </div>
+                  </div>
+
+                  {emailFeedback && (
+                      <p className={`text-xs font-semibold ${emailFeedback.type === 'ok' ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
+                          {emailFeedback.text}
+                      </p>
+                  )}
               </div>
 
               {/* Seção do Aplicativo Mobile (PWA) */}

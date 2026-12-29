@@ -8,6 +8,11 @@ import { User, CalendarEvent, Page, Language, Subscription, CreditCard, CreditTr
 import { ClockIcon } from './icons/ClockIcon';
 import { HelpCircle, Megaphone, X, Smartphone, MessageCircle } from 'lucide-react';
 import { WhatsAppIcon } from './icons/WhatsAppIcon';
+import {
+    isPushNotificationEnabled,
+    setPushNotificationEnabled,
+    showLocalPushNotification,
+} from '../utils/notifications';
 
 interface HeaderProps {
     onLogout: () => void;
@@ -78,40 +83,48 @@ const Header: React.FC<HeaderProps> = ({
   const notificationsMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if ('Notification' in window) {
-      setIsPushEnabled(Notification.permission === 'granted' && localStorage.getItem('gts_device_notifications') === 'true');
-    }
+    setIsPushEnabled(isPushNotificationEnabled());
   }, []);
 
   const handleToggleDeviceNotifications = async () => {
     if (!('Notification' in window)) {
-      alert(language === 'pt-BR' ? 'Seu navegador não suporta notificações de sistema.' : 'Your browser does not support system notifications.');
       return;
     }
     if (Notification.permission === 'default') {
       const permission = await Notification.requestPermission();
       if (permission === 'granted') {
-        localStorage.setItem('gts_device_notifications', 'true');
+        setPushNotificationEnabled(true);
         setIsPushEnabled(true);
-        new Notification(language === 'pt-BR' ? 'Notificações Ativas! 🎉' : 'Notifications Enabled! 🎉', {
-          body: language === 'pt-BR' ? 'Agora você receberá avisos importantes do sistema.' : 'Now you will receive important system notifications.',
-        });
+        await showLocalPushNotification(
+          language === 'pt-BR' ? 'Notificações Ativas! 🎉' : 'Notifications Enabled! 🎉',
+          {
+            body: language === 'pt-BR'
+              ? 'Agora você receberá avisos de contas perto do vencimento diretamente no dispositivo.'
+              : 'Now you will receive upcoming bill alerts directly on your device.',
+            tag: 'gts-push-enabled',
+          }
+        );
       } else {
-        localStorage.setItem('gts_device_notifications', 'false');
+        setPushNotificationEnabled(false);
         setIsPushEnabled(false);
       }
     } else if (Notification.permission === 'denied') {
-      alert(language === 'pt-BR' 
-        ? 'As notificações foram bloqueadas no seu navegador. Ative as permissões nas configurações do site no seu navegador.' 
-        : 'Notifications were blocked in your browser. Enable permissions in your browser settings.');
+      setPushNotificationEnabled(false);
+      setIsPushEnabled(false);
     } else {
       const nextState = !isPushEnabled;
-      localStorage.setItem('gts_device_notifications', nextState ? 'true' : 'false');
+      setPushNotificationEnabled(nextState);
       setIsPushEnabled(nextState);
       if (nextState) {
-        new Notification(language === 'pt-BR' ? 'Notificações Ativas! 🚀' : 'Notifications Active! 🚀', {
-          body: language === 'pt-BR' ? 'As notificações do sistema voltaram a ficar ativas.' : 'System notifications are active again.',
-        });
+        await showLocalPushNotification(
+          language === 'pt-BR' ? 'Notificações Reativadas! 🚀' : 'Notifications Active! 🚀',
+          {
+            body: language === 'pt-BR'
+              ? 'Os alertas de vencimento voltaram a ficar ativos.'
+              : 'Bill alerts are active again.',
+            tag: 'gts-push-reenabled',
+          }
+        );
       }
     }
   };

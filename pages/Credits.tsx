@@ -19,6 +19,7 @@ import {
     CheckCircle
 } from 'lucide-react';
 import { User } from '../types';
+import CategorySelect from '../components/CategorySelect';
 
 const CATEGORIES_PT = [
     'Alimentação', 'Moradia', 'Transporte', 'Saúde', 'Educação', 'Lazer', 'Investimentos', 'Aporte', 'Assinaturas', 'Salário', 'Financiamento', 'Cartão', 'Empréstimo', 'Outros'
@@ -36,6 +37,10 @@ interface CreditsProps {
     onCurrencyChange: (c: Currency) => void;
     token: string;
     currentUser: User | null;
+    customCategories?: string[];
+    categoryRenames?: Record<string, string>;
+    onAddCustomCategory?: (name: string) => Promise<void> | void;
+    onRenameCategory?: (oldName: string, newName: string) => Promise<void> | void;
 }
 
 const Credits: React.FC<CreditsProps> = ({ 
@@ -45,7 +50,11 @@ const Credits: React.FC<CreditsProps> = ({
     selectedCurrency, 
     onCurrencyChange, 
     token,
-    currentUser
+    currentUser,
+    customCategories,
+    categoryRenames,
+    onAddCustomCategory,
+    onRenameCategory
 }) => {
     const t = useTranslation(language);
     const [isCardModalOpen, setIsCardModalOpen] = useState(false);
@@ -663,13 +672,17 @@ const Credits: React.FC<CreditsProps> = ({
 
                             <div>
                                 <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1 ml-1">{t('category')}</label>
-                                <select 
-                                    value={category} 
-                                    onChange={e => setCategory(e.target.value)}
-                                    className="w-full px-4 py-3 rounded-xl border border-gray-100 dark:border-gray-700 bg-gray-50 dark:bg-slate-900 text-gray-900 dark:text-white font-bold outline-none focus:ring-2 focus:ring-blue-500 transition-all appearance-none"
-                                >
-                                    {categories.map(cat => <option key={cat} value={cat}>{cat}</option>)}
-                                </select>
+                                <CategorySelect
+                                    value={category}
+                                    onChange={setCategory}
+                                    baseCategories={categories}
+                                    customCategories={customCategories}
+                                    categoryRenames={categoryRenames}
+                                    onAddCustomCategory={onAddCustomCategory}
+                                    onRenameCategory={onRenameCategory}
+                                    language={language}
+                                    className="w-full px-4 py-3 rounded-xl border border-gray-100 dark:border-gray-700 bg-gray-50 dark:bg-slate-900 text-gray-900 dark:text-white font-bold outline-none focus:ring-2 focus:ring-blue-500 transition-all"
+                                />
                             </div>
 
                             <div className="grid grid-cols-2 gap-4">

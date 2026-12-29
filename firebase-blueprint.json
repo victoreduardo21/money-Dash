@@ -15,6 +15,12 @@
         "language": { "type": "string", "enum": ["pt-BR", "en-US"] },
         "subscriptionStatus": { "type": "string", "enum": ["ACTIVE", "PENDING", "OVERDUE", "INACTIVE"] },
         "overdraftLimit": { "type": "number" },
+        "emailVerified": { "type": "boolean" },
+        "emailNotifications": { "type": "boolean" },
+        "emailNotificationsDaysAndBefore": { "type": "integer" },
+        "pushNotificationsDaysBefore": { "type": "integer" },
+        "customCategories": { "type": "array", "description": "User-defined custom categories" },
+        "categoryRenames": { "type": "object", "description": "User label overrides for default categories" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Account opening date" }
       },
       "required": ["name", "email", "plan"]

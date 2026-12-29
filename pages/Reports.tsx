@@ -9,9 +9,10 @@ import { TrendingUpIcon } from '../components/icons/TrendingUpIcon';
 import { CreditCardIcon } from '../components/icons/CreditCardIcon';
 import { CalendarIcon } from '../components/icons/CalendarIcon';
 import { ChevronDownIcon } from '../components/icons/ChevronDownIcon';
-import { FileText, Download, ShieldCheck, Sparkles } from 'lucide-react';
+import { FileText, FileSpreadsheet, Download, ShieldCheck, Sparkles } from 'lucide-react';
 import { useTranslation } from '../translations';
 import AnnualIncomeReportModal from '../components/AnnualIncomeReportModal';
+import { exportReportsToExcel } from '../utils/excelExport';
 
 interface ReportsProps {
     transactions: PersonalTransaction[];
@@ -243,11 +244,35 @@ const Reports: React.FC<ReportsProps> = ({
                     <p className="text-xs text-gray-500 dark:text-gray-400">Visão Geral Detalhada ({selectedCurrency})</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-3">
+                    {/* EXPORT EXCEL BUTTON */}
+                    <button
+                        type="button"
+                        onClick={() => exportReportsToExcel({
+                            transactions,
+                            creditTransactions,
+                            investments,
+                            goals,
+                            subscriptions,
+                            monthlyData,
+                            monthTotals,
+                            selectedMonth,
+                            selectedYear,
+                            currency: selectedCurrency,
+                            language,
+                            userName: currentUser?.name,
+                        })}
+                        className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-xl text-xs font-bold shadow-md transition-all active:scale-95 border border-emerald-500/30 cursor-pointer"
+                        title={isPT ? 'Baixar relatório completo em Excel (.xlsx)' : 'Download complete Excel report (.xlsx)'}
+                    >
+                        <FileSpreadsheet className="w-4 h-4" />
+                        <span>{isPT ? 'Exportar Excel' : 'Export Excel'}</span>
+                    </button>
+
                     {/* INFORME DE RENDIMENTOS ANUAL BUTTON */}
                     <button
                         type="button"
                         onClick={() => setIsAnnualReportOpen(true)}
-                        className="flex items-center gap-2 bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white px-4 py-2 rounded-xl text-xs font-bold shadow-md shadow-indigo-500/20 transition-all active:scale-95 border border-indigo-500/30"
+                        className="flex items-center gap-2 bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white px-4 py-2 rounded-xl text-xs font-bold shadow-md shadow-indigo-500/20 transition-all active:scale-95 border border-indigo-500/30 cursor-pointer"
                         title={isPT ? 'Gerar e baixar o informe oficial de rendimentos para IRPF' : 'Generate and download annual tax statement'}
                     >
                         <FileText className="w-4 h-4" />

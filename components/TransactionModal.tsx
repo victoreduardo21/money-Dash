@@ -4,6 +4,7 @@ import { PersonalTransaction, TransactionType, Currency, Language } from '../typ
 import { XIcon } from './icons/XIcon';
 import { CalendarIcon } from './icons/CalendarIcon';
 import { useTranslation } from '../translations';
+import CategorySelect from './CategorySelect';
 
 interface TransactionModalProps {
     isOpen: boolean;
@@ -11,6 +12,10 @@ interface TransactionModalProps {
     onSave: (transaction: Omit<PersonalTransaction, 'id'> & { id?: string }) => Promise<void> | void;
     transaction: PersonalTransaction | null;
     language: Language;
+    customCategories?: string[];
+    categoryRenames?: Record<string, string>;
+    onAddCustomCategory?: (name: string) => Promise<void> | void;
+    onRenameCategory?: (oldName: string, newName: string) => Promise<void> | void;
 }
 
 const CATEGORIES_PT = [
@@ -21,7 +26,17 @@ const CATEGORIES_EN = [
     'Food', 'Housing', 'Transport', 'Health', 'Education', 'Leisure', 'Investments', 'Contributions', 'Subscriptions', 'Salary', 'Financing', 'Credit Card', 'Loan', 'Others'
 ];
 
-const TransactionModal: React.FC<TransactionModalProps> = ({ isOpen, onClose, onSave, transaction, language }) => {
+const TransactionModal: React.FC<TransactionModalProps> = ({
+    isOpen,
+    onClose,
+    onSave,
+    transaction,
+    language,
+    customCategories,
+    categoryRenames,
+    onAddCustomCategory,
+    onRenameCategory,
+}) => {
     const t = useTranslation(language);
     const [description, setDescription] = useState('');
     const [amount, setAmount] = useState(0);
@@ -50,10 +65,12 @@ const TransactionModal: React.FC<TransactionModalProps> = ({ isOpen, onClose, on
                 setCurrency('BRL'); 
                 setDate(new Date().toISOString().split('T')[0]); 
                 setType(TransactionType.Despesa); 
-                setCategory(categories[0]);
+                const firstCat = categories[0];
+                setCategory((categoryRenames && categoryRenames[firstCat]) || firstCat);
             }
         }
-    }, [transaction, isOpen, categories]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [transaction, isOpen]);
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault(); 
@@ -115,14 +132,18 @@ const TransactionModal: React.FC<TransactionModalProps> = ({ isOpen, onClose, on
                         <div className="grid grid-cols-2 gap-4">
                             <div>
                                 <label className="block text-xs font-bold text-gray-500 uppercase mb-1">{t('category')}</label>
-                                <select 
-                                    value={category} 
-                                    onChange={e => setCategory(e.target.value)} 
-                                    required 
+                                <CategorySelect
+                                    value={category}
+                                    onChange={setCategory}
+                                    baseCategories={categories}
+                                    customCategories={customCategories}
+                                    categoryRenames={categoryRenames}
+                                    onAddCustomCategory={onAddCustomCategory}
+                                    onRenameCategory={onRenameCategory}
+                                    language={language}
+                                    required
                                     className={`w-full p-2.5 rounded-lg border dark:border-gray-700 bg-white dark:bg-gray-700 dark:text-white font-bold ${category.toLowerCase().includes('invest') ? 'text-indigo-600 dark:text-indigo-400' : ''}`}
-                                >
-                                    {categories.map(cat => <option key={cat} value={cat}>{cat}</option>)}
-                                </select>
+                                />
                             </div>
                             <div>
                                 <label className="block text-xs font-bold text-gray-500 uppercase mb-1">{t('date')}</label>

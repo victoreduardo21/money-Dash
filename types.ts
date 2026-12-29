@@ -126,6 +126,9 @@ export interface User {
   overdraftLimit?: number;
   emailNotifications?: boolean;
   emailNotificationsDaysAndBefore?: number; // e.g. 1, 2, 3 days before
+  pushNotificationsDaysBefore?: number;
+  customCategories?: string[];
+  categoryRenames?: Record<string, string>;
   createdAt?: string;
 }
 

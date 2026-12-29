@@ -19,6 +19,7 @@ import {
   RefreshCw,
   DollarSign,
 } from 'lucide-react';
+import CategorySelect from '../components/CategorySelect';
 
 interface SalaryBudgetProps {
   budgets: MonthlyBudget[];
@@ -27,6 +28,10 @@ interface SalaryBudgetProps {
   language: Language;
   selectedCurrency: Currency;
   onCurrencyChange: (currency: Currency) => void;
+  customCategories?: string[];
+  categoryRenames?: Record<string, string>;
+  onAddCustomCategory?: (name: string) => Promise<void> | void;
+  onRenameCategory?: (oldName: string, newName: string) => Promise<void> | void;
 }
 
 const EXPENSE_CATEGORIES_PT = [
@@ -60,6 +65,10 @@ export const SalaryBudget: React.FC<SalaryBudgetProps> = ({
   language,
   selectedCurrency,
   onCurrencyChange,
+  customCategories,
+  categoryRenames,
+  onAddCustomCategory,
+  onRenameCategory,
 }) => {
   const isPT = language === 'pt-BR';
   const categories = isPT ? EXPENSE_CATEGORIES_PT : EXPENSE_CATEGORIES_EN;
@@ -643,17 +652,18 @@ export const SalaryBudget: React.FC<SalaryBudgetProps> = ({
               </div>
 
               <div className="sm:col-span-2">
-                <select
+                <CategorySelect
                   value={costCategory}
-                  onChange={(e) => setCostCategory(e.target.value)}
+                  onChange={setCostCategory}
+                  baseCategories={categories}
+                  customCategories={customCategories}
+                  categoryRenames={categoryRenames}
+                  onAddCustomCategory={onAddCustomCategory}
+                  onRenameCategory={onRenameCategory}
+                  language={language}
+                  compact
                   className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                >
-                  {categories.map((cat) => (
-                    <option key={cat} value={cat}>
-                      {cat}
-                    </option>
-                  ))}
-                </select>
+                />
               </div>
 
               <div className="sm:col-span-2">
@@ -708,17 +718,20 @@ export const SalaryBudget: React.FC<SalaryBudgetProps> = ({
                             onChange={(e) => setEditAmount(e.target.value)}
                             className="sm:col-span-3 px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm font-semibold text-slate-900 dark:text-white tabular-nums"
                           />
-                          <select
-                            value={editCategory}
-                            onChange={(e) => setEditCategory(e.target.value)}
-                            className="sm:col-span-2 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs text-slate-700 dark:text-slate-200"
-                          >
-                            {categories.map((cat) => (
-                              <option key={cat} value={cat}>
-                                {cat}
-                              </option>
-                            ))}
-                          </select>
+                          <div className="sm:col-span-2">
+                            <CategorySelect
+                              value={editCategory}
+                              onChange={setEditCategory}
+                              baseCategories={categories}
+                              customCategories={customCategories}
+                              categoryRenames={categoryRenames}
+                              onAddCustomCategory={onAddCustomCategory}
+                              onRenameCategory={onRenameCategory}
+                              language={language}
+                              compact
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs text-slate-700 dark:text-slate-200"
+                            />
+                          </div>
                           <div className="sm:col-span-2 flex items-center justify-end gap-1">
                             <button
                               type="button"
