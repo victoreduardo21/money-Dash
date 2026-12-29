@@ -943,8 +943,8 @@ app.post('/api/email/send-notification', async (req, res) => {
 
     const clientIp = String(req.ip || req.socket.remoteAddress || 'unknown');
     if (
-      !checkRateLimit(`ip:${clientIp}`, 30, 15 * 60 * 1000) ||
-      !checkRateLimit(`notif:${normalizedEmail}`, 15, 60 * 60 * 1000)
+      !checkRateLimit(`ip:${clientIp}`, 100, 15 * 60 * 1000) ||
+      !checkRateLimit(`notif:${normalizedEmail}`, 20, 60 * 60 * 1000)
     ) {
       return res.status(429).json({
         success: false,
@@ -989,10 +989,18 @@ app.post('/api/email/send-notification', async (req, res) => {
     recentNotificationEmails.set(dedupKey, now);
     return res.json({ success: true });
   } catch (err: any) {
-    console.error('[API /api/email/send-notification] Error:', err?.message || err);
+    const code = String(err?.code || '');
+    const responseCode = Number(err?.responseCode || 0);
+    console.error('[API /api/email/send-notification] Error:', code, responseCode, err?.message || err);
+    let friendly = 'Falha ao enviar notificação por e-mail.';
+    if (code === 'EAUTH' || responseCode === 535) {
+      friendly = 'Falha de autenticação SMTP (verifique SMTP_USER e SMTP_PASS / senha de app).';
+    } else if (code === 'ETIMEDOUT' || code === 'ECONNECTION' || code === 'ESOCKET') {
+      friendly = 'Não foi possível conectar ao servidor SMTP.';
+    }
     return res.status(500).json({
       success: false,
-      error: 'Falha ao enviar notificação por e-mail.',
+      error: friendly,
     });
   }
 });
@@ -1081,7 +1089,7 @@ async function startServer() {
   } else {
     // Serve static files in production
     app.use(express.static(path.join(__dirname, 'dist')));
-    app.get('*', (req, res) => {
+    app.get(/.*/, (req, res) => {
       res.sendFile(path.join(__dirname, 'dist', 'index.html'));
     });
   }

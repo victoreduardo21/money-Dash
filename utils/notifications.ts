@@ -4,6 +4,7 @@ export const PUSH_ENABLED_KEY = 'gts_device_notifications';
 export const PUSH_DAYS_BEFORE_KEY = 'gts_push_days_before';
 export const PUSH_DEDUP_KEY = 'gts_push_sent_daily_v1';
 export const EMAIL_ALERT_DEDUP_KEY = 'gts_email_alert_sent_daily_v1';
+export const EMAIL_SYS_NOTIF_DEDUP_KEY = 'gts_sys_notif_email_ids_v1';
 
 export interface UpcomingBillAlert {
   id: string;
@@ -143,13 +144,13 @@ export function getUpcomingBillAlerts(params: {
 
   const alerts: UpcomingBillAlert[] = [];
 
-  // 1. Active subscriptions due within [ -7, daysBefore ]
+  // 1. Active subscriptions due within current month up to daysBefore (includes overdue this month)
   subscriptions.forEach((sub) => {
     if (sub.status !== 'ACTIVE') return;
     const dueDay = Math.min(28, Math.max(1, Number(sub.dueDay) || 1));
     const dueDate = `${curYear}-${String(curMonth).padStart(2, '0')}-${String(dueDay).padStart(2, '0')}`;
     const diff = getDaysDiffFromToday(dueDate);
-    if (diff >= -3 && diff <= daysBefore) {
+    if (diff <= daysBefore) {
       alerts.push({
         id: `sub-${sub.id}-${dueDate}`,
         title: `${sub.description}`,
@@ -161,7 +162,7 @@ export function getUpcomingBillAlerts(params: {
     }
   });
 
-  // 2. Credit card invoices due within [ -3, daysBefore ]
+  // 2. Credit card invoices due up to daysBefore (includes overdue up to 60 days)
   creditCards.forEach((card) => {
     const activeTxs = creditTransactions.filter(
       (tx) => tx.cardId === card.id && tx.status !== 'PAID'
@@ -179,7 +180,7 @@ export function getUpcomingBillAlerts(params: {
     Object.entries(dueMap).forEach(([dueDate, totalDue]) => {
       if (totalDue <= 0) return;
       const diff = getDaysDiffFromToday(dueDate);
-      if (diff >= -3 && diff <= daysBefore) {
+      if (diff >= -60 && diff <= daysBefore) {
         alerts.push({
           id: `card-${card.id}-${dueDate}`,
           title: isPT ? `Fatura ${card.name}` : `Invoice ${card.name}`,
@@ -192,18 +193,35 @@ export function getUpcomingBillAlerts(params: {
     });
   });
 
-  // 3. Pending calendar reminders within [ -3, daysBefore ]
+  // 3. Pending calendar reminders due up to daysBefore (includes overdue up to 30 days)
   tasks.forEach((task) => {
     if (task.done || !task.date) return;
     const dueDate = task.date.split('T')[0];
     const diff = getDaysDiffFromToday(dueDate);
-    if (diff >= -3 && diff <= daysBefore) {
+    if (diff >= -30 && diff <= daysBefore) {
       alerts.push({
         id: `task-${task.id}-${dueDate}`,
         title: task.description,
         dueDate,
         daysLeft: diff,
         kind: 'task',
+      });
+    }
+  });
+
+  // 4. Active unpaid overdrafts (matches Header bell notifications)
+  creditTransactions.forEach((tx) => {
+    if (tx.isOverdraft && tx.status !== 'PAID') {
+      const parentCard = creditCards.find((c) => c.id === tx.cardId);
+      const currencySymbol = parentCard?.currency === 'USD' ? '$' : 'R$';
+      const dueDate = (tx.date || new Date().toISOString()).split('T')[0];
+      alerts.push({
+        id: `overdraft-${tx.id}`,
+        title: isPT ? `Cheque Especial: ${tx.description}` : `Overdraft: ${tx.description}`,
+        dueDate,
+        daysLeft: Math.min(0, getDaysDiffFromToday(dueDate)),
+        amountLabel: `${currencySymbol} ${Number(tx.amount || 0).toLocaleString(language, { minimumFractionDigits: 2 })}`,
+        kind: 'overdraft',
       });
     }
   });

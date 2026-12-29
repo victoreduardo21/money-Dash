@@ -82,7 +82,7 @@ const Settings: React.FC<SettingsProps> = ({
   const [pushFeedback, setPushFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const [smtpStatus, setSmtpStatus] = useState<{ configured: boolean; host?: string | null; missingEnvVars?: string[] } | null>(null);
-  const [emailAlertsEnabled, setEmailAlertsEnabled] = useState<boolean>(Boolean(currentUser.emailNotifications));
+  const [emailAlertsEnabled, setEmailAlertsEnabled] = useState<boolean>(currentUser.emailNotifications !== false);
   const [emailAlertDays, setEmailAlertDays] = useState<number>(currentUser.emailNotificationsDaysAndBefore || 3);
   const [emailTokenSent, setEmailTokenSent] = useState(false);
   const [emailCode, setEmailCode] = useState('');
@@ -96,7 +96,7 @@ const Settings: React.FC<SettingsProps> = ({
   useEffect(() => {
     setPushEnabled(isPushNotificationEnabled());
     setPushDays(currentUser.pushNotificationsDaysBefore || getPushDaysBefore());
-    setEmailAlertsEnabled(Boolean(currentUser.emailNotifications));
+    setEmailAlertsEnabled(currentUser.emailNotifications !== false);
     setEmailAlertDays(currentUser.emailNotificationsDaysAndBefore || 3);
     setLocalEmailVerified(Boolean(currentUser.emailVerified));
   }, [currentUser.pushNotificationsDaysBefore, currentUser.emailNotifications, currentUser.emailNotificationsDaysAndBefore, currentUser.emailVerified]);

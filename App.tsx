@@ -39,6 +39,7 @@ import {
 } from './utils/categories';
 import {
   EMAIL_ALERT_DEDUP_KEY,
+  EMAIL_SYS_NOTIF_DEDUP_KEY,
   PUSH_DEDUP_KEY,
   getAlreadySentToday,
   getPushDaysBefore,
@@ -85,6 +86,8 @@ const App: React.FC = () => {
   const [categoryRenames, setCategoryRenames] = useState<Record<string, string>>(() => loadLocalCategoryRenames());
   const currentUserRef = useRef<User | null>(null);
   currentUserRef.current = currentUser;
+  const inFlightSysEmailIdsRef = useRef<Set<string>>(new Set());
+  const inFlightBillAlertRef = useRef<boolean>(false);
 
   // Auto-start onboarding tour for new users on log in
   useEffect(() => {
@@ -331,12 +334,49 @@ const App: React.FC = () => {
       }
     });
 
+    const mirrorSystemNotificationEmail = (notifId: string, title: string, message: string) => {
+      const userSnapshot = currentUserRef.current;
+      const targetEmail = (userSnapshot?.email || auth.currentUser?.email || '').trim().toLowerCase();
+      if (!targetEmail || userSnapshot?.emailNotifications === false) return;
+      if (inFlightSysEmailIdsRef.current.has(notifId)) return;
+
+      const sentIds = getAlreadySentToday(EMAIL_SYS_NOTIF_DEDUP_KEY);
+      if (sentIds.includes(notifId)) return;
+
+      inFlightSysEmailIdsRef.current.add(notifId);
+      fetch('/api/email/send-notification', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: targetEmail,
+          name: userSnapshot?.name || auth.currentUser?.displayName || '',
+          title,
+          message,
+          language: userSnapshot?.language || 'pt-BR',
+        }),
+      })
+        .then(async (res) => {
+          if (res.ok) {
+            markSentToday(EMAIL_SYS_NOTIF_DEDUP_KEY, [notifId]);
+          } else {
+            const errText = await res.text().catch(() => '');
+            console.warn('[Email Notification] Failed to send:', res.status, errText);
+          }
+        })
+        .catch((err) => {
+          console.warn('[Email Notification] Network error:', err);
+        })
+        .finally(() => {
+          inFlightSysEmailIdsRef.current.delete(notifId);
+        });
+    };
+
     let isInitialNotifLoad = true;
     const qNotif = query(collection(db, 'notifications'), where('userId', 'in', ['all', token]));
     const unsubNotif = onSnapshot(qNotif, (snap) => {
       const loadedNotifs = snap.docs.map(d => ({ ...d.data(), id: d.id } as SystemNotification));
       setSystemNotifications(loadedNotifs);
-      
+
       if (!isInitialNotifLoad) {
         snap.docChanges().forEach((change) => {
           if (change.type === 'added') {
@@ -351,25 +391,7 @@ const App: React.FC = () => {
               });
             }
 
-            const userSnapshot = currentUserRef.current;
-            if (userSnapshot?.email && userSnapshot.emailNotifications !== false) {
-              const sentKey = 'gts_sys_notif_email_ids_v1';
-              const sentIds = getAlreadySentToday(sentKey);
-              if (!sentIds.includes(change.doc.id)) {
-                markSentToday(sentKey, [change.doc.id]);
-                fetch('/api/email/send-notification', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    email: userSnapshot.email,
-                    name: userSnapshot.name,
-                    title,
-                    message,
-                    language: userSnapshot.language || 'pt-BR',
-                  }),
-                }).catch(() => {});
-              }
-            }
+            mirrorSystemNotificationEmail(change.doc.id, title, message);
           }
         });
       }
@@ -1004,15 +1026,65 @@ const App: React.FC = () => {
     });
   }, [customCategories, categoryRenames, token, language]);
 
-  // Automatic daily-deduplicated push & email alerts for upcoming bills
+  // Automatic daily-deduplicated push & email alerts for upcoming bills and recent system notifications
   useEffect(() => {
     if (!token || !isAuthReady || !currentUser) return;
 
-    const hasItems =
-      tasks.length > 0 || subscriptions.length > 0 || creditCards.length > 0;
-    if (!hasItems) return;
-
+    const targetEmail = (currentUser.email || auth.currentUser?.email || '').trim().toLowerCase();
     const isPT = language === 'pt-BR';
+
+    // 0. Ensure recent system notifications (last 24h) that were not yet emailed are mirrored once
+    if (targetEmail && currentUser.emailNotifications !== false && systemNotifications.length > 0) {
+      const sentIds = getAlreadySentToday(EMAIL_SYS_NOTIF_DEDUP_KEY);
+      let dismissed: string[] = [];
+      try {
+        const raw = localStorage.getItem('gts_agenda_checked_virtuals');
+        if (raw) dismissed = JSON.parse(raw);
+      } catch {
+        // ignore
+      }
+      const cutoffMs = Date.now() - 24 * 60 * 60 * 1000;
+      systemNotifications.forEach((notif) => {
+        if (!notif.id || sentIds.includes(notif.id) || inFlightSysEmailIdsRef.current.has(notif.id)) return;
+        if (dismissed.includes(`sys-${notif.id}`)) return;
+        const createdMs = notif.createdAt ? new Date(notif.createdAt).getTime() : 0;
+        if (!Number.isFinite(createdMs) || createdMs < cutoffMs) return;
+
+        inFlightSysEmailIdsRef.current.add(notif.id);
+        fetch('/api/email/send-notification', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: targetEmail,
+            name: currentUser.name,
+            title: notif.title || 'Novo Alerta do Sistema',
+            message: notif.message || '',
+            language,
+          }),
+        })
+          .then(async (res) => {
+            if (res.ok) {
+              markSentToday(EMAIL_SYS_NOTIF_DEDUP_KEY, [notif.id!]);
+            } else {
+              const errText = await res.text().catch(() => '');
+              console.warn('[Email Notification Backfill] Failed:', res.status, errText);
+            }
+          })
+          .catch((err) => {
+            console.warn('[Email Notification Backfill] Network error:', err);
+          })
+          .finally(() => {
+            inFlightSysEmailIdsRef.current.delete(notif.id!);
+          });
+      });
+    }
+
+    const hasItems =
+      tasks.length > 0 ||
+      subscriptions.length > 0 ||
+      creditCards.length > 0 ||
+      creditTransactions.length > 0;
+    if (!hasItems) return;
 
     // 1. Device / Mobile Push Notifications
     if (isPushNotificationEnabled()) {
@@ -1058,9 +1130,9 @@ const App: React.FC = () => {
       }
     }
 
-    // 2. Optional Daily Email Summary Alert via SMTP
-    if (currentUser.emailNotifications && currentUser.email) {
-      const emailDays = currentUser.emailNotificationsDaysAndBefore || 3;
+    // 2. Daily Email Summary Alert via SMTP (enabled by default unless user explicitly disables)
+    if (currentUser.emailNotifications !== false && targetEmail && !inFlightBillAlertRef.current) {
+      const emailDays = currentUser.emailNotificationsDaysAndBefore || currentUser.pushNotificationsDaysBefore || getPushDaysBefore() || 3;
       const emailAlerts = getUpcomingBillAlerts({
         tasks,
         subscriptions,
@@ -1073,12 +1145,12 @@ const App: React.FC = () => {
       const pendingEmail = emailAlerts.filter((a) => !alreadyEmailed.includes(a.id));
 
       if (pendingEmail.length > 0) {
-        markSentToday(EMAIL_ALERT_DEDUP_KEY, pendingEmail.map((p) => p.id));
+        inFlightBillAlertRef.current = true;
         fetch('/api/email/send-bill-alert', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            email: currentUser.email,
+            email: targetEmail,
             name: currentUser.name,
             items: pendingEmail.map((a) => ({
               title: a.title,
@@ -1088,16 +1160,32 @@ const App: React.FC = () => {
             })),
             language,
           }),
-        }).catch(() => {});
+        })
+          .then(async (res) => {
+            if (res.ok) {
+              markSentToday(EMAIL_ALERT_DEDUP_KEY, pendingEmail.map((p) => p.id));
+            } else {
+              const errText = await res.text().catch(() => '');
+              console.warn('[Bill Alert Email] Failed to send:', res.status, errText);
+            }
+          })
+          .catch((err) => {
+            console.warn('[Bill Alert Email] Network error:', err);
+          })
+          .finally(() => {
+            inFlightBillAlertRef.current = false;
+          });
       }
     }
   }, [
     token,
     isAuthReady,
     currentUser?.email,
+    currentUser?.name,
     currentUser?.emailNotifications,
     currentUser?.emailNotificationsDaysAndBefore,
     currentUser?.pushNotificationsDaysBefore,
+    systemNotifications,
     tasks,
     subscriptions,
     creditCards,

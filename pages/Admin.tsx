@@ -147,6 +147,16 @@ const Admin: React.FC<AdminProps> = ({ token }) => {
         }
     }, [adminToast]);
 
+    const safeParseJson = async (res: Response) => {
+        const text = await res.text().catch(() => '');
+        if (!text) return null;
+        try {
+            return JSON.parse(text);
+        } catch {
+            return null;
+        }
+    };
+
     const handleSendMessage = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!msgTitle.trim() || !msgBody.trim()) {
@@ -164,29 +174,59 @@ const Admin: React.FC<AdminProps> = ({ token }) => {
                 createdAt: new Date().toISOString()
             }, token);
 
-            // Mirror notification to recipient email(s) via SMTP
+            // Mirror notification to recipient email(s) via SMTP and verify delivery result
             const recipients = msgTarget === 'all'
-                ? users.filter(u => u.email && u.emailNotifications !== false)
-                : users.filter(u => u.id === msgTarget && u.email);
-            Promise.allSettled(
-                recipients.slice(0, 50).map(u =>
-                    fetch('/api/email/send-notification', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            email: u.email,
-                            name: u.name,
-                            title: titleVal,
-                            message: bodyVal,
-                            language: u.language || 'pt-BR',
-                        }),
+                ? users.filter(u => (u.email || '').trim() && u.emailNotifications !== false)
+                : users.filter(u => u.id === msgTarget && (u.email || '').trim());
+
+            const targets = recipients.slice(0, 50);
+            let emailSentCount = 0;
+            let emailFailCount = 0;
+            let lastEmailError = '';
+
+            if (targets.length > 0) {
+                const results = await Promise.allSettled(
+                    targets.map(async (u) => {
+                        const res = await fetch('/api/email/send-notification', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                email: (u.email || '').trim().toLowerCase(),
+                                name: u.name,
+                                title: titleVal,
+                                message: bodyVal,
+                                language: u.language || 'pt-BR',
+                            }),
+                        });
+                        const data = await safeParseJson(res);
+                        if (!res.ok || !data?.success) {
+                            throw new Error(data?.error || `HTTP ${res.status}`);
+                        }
+                        return true;
                     })
-                )
-            ).catch(() => {});
+                );
+
+                results.forEach((r) => {
+                    if (r.status === 'fulfilled') emailSentCount += 1;
+                    else {
+                        emailFailCount += 1;
+                        lastEmailError = r.reason?.message || 'Erro SMTP';
+                    }
+                });
+            }
 
             setMsgTitle('');
             setMsgBody('');
-            setAdminToast({ message: "Mensagem enviada no app e por e-mail com sucesso!", type: 'success' });
+
+            if (targets.length === 0) {
+                setAdminToast({ message: "Aviso enviado no app (nenhum destinatário com e-mail ativo).", type: 'success' });
+            } else if (emailFailCount === 0) {
+                setAdminToast({ message: `Comunicado enviado no app e por e-mail para ${emailSentCount} destinatário(s)!`, type: 'success' });
+            } else if (emailSentCount > 0) {
+                setAdminToast({ message: `Aviso enviado no app. E-mail: ${emailSentCount} enviado(s), ${emailFailCount} falha(s) (${lastEmailError}).`, type: 'error' });
+            } else {
+                setAdminToast({ message: `Aviso salvo no app, mas falhou ao enviar e-mail: ${lastEmailError}`, type: 'error' });
+            }
         } catch (error) {
             console.error("Erro ao enviar comunicado:", error);
             setAdminToast({ message: "Erro ao enviar comunicado.", type: 'error' });
@@ -207,22 +247,40 @@ const Admin: React.FC<AdminProps> = ({ token }) => {
                 createdAt: new Date().toISOString()
             }, token);
 
-            if (selectedUser.email) {
-                fetch('/api/email/send-notification', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        email: selectedUser.email,
-                        name: selectedUser.name,
-                        title: "Mensagem Direta",
-                        message: bodyVal,
-                        language: selectedUser.language || 'pt-BR',
-                    }),
-                }).catch(() => {});
+            let emailStatusMsg = '';
+            let isErrorToast = false;
+            const targetEmail = (selectedUser.email || '').trim().toLowerCase();
+            if (targetEmail) {
+                try {
+                    const res = await fetch('/api/email/send-notification', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            email: targetEmail,
+                            name: selectedUser.name,
+                            title: "Mensagem Direta",
+                            message: bodyVal,
+                            language: selectedUser.language || 'pt-BR',
+                        }),
+                    });
+                    const data = await safeParseJson(res);
+                    if (res.ok && data?.success) {
+                        emailStatusMsg = ' (no app e por e-mail)';
+                    } else {
+                        emailStatusMsg = ` (app OK, e-mail falhou: ${data?.error || `HTTP ${res.status}`})`;
+                        isErrorToast = true;
+                    }
+                } catch {
+                    emailStatusMsg = ' (app OK, erro de conexão ao enviar e-mail)';
+                    isErrorToast = true;
+                }
             }
 
             setQuickMsg('');
-            setAdminToast({ message: `Mensagem enviada para ${selectedUser.name}!`, type: 'success' });
+            setAdminToast({
+                message: `Mensagem enviada para ${selectedUser.name}${emailStatusMsg}!`,
+                type: isErrorToast ? 'error' : 'success',
+            });
         } catch (error) {
             console.error("Erro ao enviar mensagem direta:", error);
             setAdminToast({ message: "Erro ao enviar mensagem direta.", type: 'error' });
