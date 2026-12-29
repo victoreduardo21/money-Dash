@@ -48,6 +48,7 @@ import {
   markSentToday,
   showLocalPushNotification,
 } from './utils/notifications';
+import { PENDING_REFERRAL_STORAGE_KEY, normalizeReferralCode } from './utils/referrals';
 
 const App: React.FC = () => {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
@@ -88,6 +89,22 @@ const App: React.FC = () => {
   currentUserRef.current = currentUser;
   const inFlightSysEmailIdsRef = useRef<Set<string>>(new Set());
   const inFlightBillAlertRef = useRef<boolean>(false);
+  const ensuredReferralForUidRef = useRef<string | null>(null);
+
+  // Capture ?ref=CODE from invite links and open signup when present
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const refParam = normalizeReferralCode(params.get('ref') || '');
+      if (refParam && refParam.length >= 4) {
+        sessionStorage.setItem(PENDING_REFERRAL_STORAGE_KEY, refParam);
+        setPreSelectRegister(true);
+        setIsLoginScreen(true);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
 
   // Auto-start onboarding tour for new users on log in
   useEffect(() => {
@@ -171,6 +188,10 @@ const App: React.FC = () => {
                     Array.isArray(userData.customCategories) ? userData.customCategories : loadLocalCustomCategories(),
                     userData.categoryRenames
                   );
+                }
+                if (!userData.referralCode && ensuredReferralForUidRef.current !== user.uid) {
+                  ensuredReferralForUidRef.current = user.uid;
+                  api.ensureUserReferralCode(user.uid, userData.name || user.displayName || undefined);
                 }
             }
         });

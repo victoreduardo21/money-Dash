@@ -12,7 +12,7 @@ import { WhatsAppIcon } from '../components/icons/WhatsAppIcon';
 import { useTranslation } from '../translations';
 import { auth } from '../services/firebase';
 import { RecaptchaVerifier, linkWithPhoneNumber, PhoneAuthProvider, PhoneMultiFactorGenerator } from 'firebase/auth';
-import { CheckCircleIcon, Mail, BellRing, Smartphone, Download, MessageCircle, ExternalLink, ShieldCheck, Send } from 'lucide-react';
+import { CheckCircleIcon, Mail, BellRing, Smartphone, Download, MessageCircle, ExternalLink, ShieldCheck, Send, Gift, Copy, Check, Link2, Users } from 'lucide-react';
 import {
     getPushDaysBefore,
     isPushNotificationEnabled,
@@ -20,6 +20,10 @@ import {
     setPushNotificationEnabled,
     showLocalPushNotification,
 } from '../utils/notifications';
+import { db } from '../services/firebase';
+import { collection, onSnapshot, query, where } from 'firebase/firestore';
+import { ReferralRecord } from '../types';
+import { formatMonthKeyLabel, getCurrentMonthKey } from '../utils/referrals';
 
 const ADMIN_EMAIL = 'eduardopontesdias@outlook.com'; 
 
@@ -90,8 +94,75 @@ const Settings: React.FC<SettingsProps> = ({
   const [emailFeedback, setEmailFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [localEmailVerified, setLocalEmailVerified] = useState<boolean>(Boolean(currentUser.emailVerified));
 
+  // Referral states
+  const [myReferralCode, setMyReferralCode] = useState<string>(currentUser.referralCode || '');
+  const [myReferrals, setMyReferrals] = useState<ReferralRecord[]>([]);
+  const [referralMonth, setReferralMonth] = useState<string>(getCurrentMonthKey());
+  const [copiedRefCode, setCopiedRefCode] = useState(false);
+  const [copiedRefLink, setCopiedRefLink] = useState(false);
+  const [generatingRefCode, setGeneratingRefCode] = useState(false);
+
   const isAdmin = currentUser.role === 'admin' || currentUser.email === ADMIN_EMAIL || currentUser.email === 'gtsglobaltech01@gmail.com';
   const isPT = language === 'pt-BR';
+
+  useEffect(() => {
+    setMyReferralCode(currentUser.referralCode || '');
+  }, [currentUser.referralCode]);
+
+  useEffect(() => {
+    const uid = currentUser.id || auth.currentUser?.uid;
+    if (!uid) return;
+    const q = query(collection(db, 'referrals'), where('referrerId', '==', uid));
+    const unsub = onSnapshot(q, (snap) => {
+      const list = snap.docs.map(d => ({ ...d.data(), id: d.id } as ReferralRecord));
+      list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      setMyReferrals(list);
+    }, (err) => {
+      console.warn('Erro ao carregar indicações:', err);
+    });
+    return () => unsub();
+  }, [currentUser.id]);
+
+  const availableRefMonths = useMemo(() => {
+    const cur = getCurrentMonthKey();
+    const set = new Set<string>([cur]);
+    myReferrals.forEach(r => {
+      if (r.monthKey) set.add(r.monthKey);
+    });
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }, [myReferrals]);
+
+  const monthlyReferrals = useMemo(
+    () => myReferrals.filter(r => r.monthKey === referralMonth),
+    [myReferrals, referralMonth]
+  );
+
+  const handleGenerateRefCode = async () => {
+    const uid = currentUser.id || auth.currentUser?.uid;
+    if (!uid) return;
+    setGeneratingRefCode(true);
+    try {
+      const generated = await api.ensureUserReferralCode(uid, currentUser.name);
+      if (generated) setMyReferralCode(generated);
+    } finally {
+      setGeneratingRefCode(false);
+    }
+  };
+
+  const handleCopyRefCode = () => {
+    if (!myReferralCode) return;
+    navigator.clipboard.writeText(myReferralCode);
+    setCopiedRefCode(true);
+    setTimeout(() => setCopiedRefCode(false), 2000);
+  };
+
+  const handleCopyRefLink = () => {
+    if (!myReferralCode || typeof window === 'undefined') return;
+    const url = `${window.location.origin}/?ref=${encodeURIComponent(myReferralCode)}`;
+    navigator.clipboard.writeText(url);
+    setCopiedRefLink(true);
+    setTimeout(() => setCopiedRefLink(false), 2000);
+  };
 
   useEffect(() => {
     setPushEnabled(isPushNotificationEnabled());
@@ -743,6 +814,129 @@ const Settings: React.FC<SettingsProps> = ({
 
                     <button onClick={() => setIsPasswordModalOpen(true)} className="text-sm font-bold text-blue-600 dark:text-blue-400 hover:text-blue-700 pt-2 block">{t('changePassword')}</button>
                 </div>
+            </div>
+          </div>
+
+          {/* CÓDIGO DE INDICAÇÃO */}
+          <div className="bg-white dark:bg-gray-800 p-8 rounded-2xl shadow-xl border border-indigo-100 dark:border-indigo-900/40 space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-4 dark:border-gray-700">
+              <div>
+                <h4 className="text-xl font-bold text-gray-800 dark:text-white flex items-center gap-2">
+                  <Gift className="h-6 w-6 text-indigo-600" />
+                  {isPT ? 'Código de Indicação' : 'Referral Code'}
+                </h4>
+                <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                  {isPT
+                    ? 'Compartilhe seu código ou link com amigos. Quando eles criarem a conta com seu código, a indicação entra automaticamente na sua contagem mensal.'
+                    : 'Share your code or invite link with friends. Completed signups are automatically tracked in your monthly count.'}
+                </p>
+              </div>
+              <select
+                value={referralMonth}
+                onChange={(e) => setReferralMonth(e.target.value)}
+                className="px-3 py-2 text-xs font-bold rounded-xl border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 text-gray-800 dark:text-white outline-none capitalize"
+              >
+                {availableRefMonths.map(mk => (
+                  <option key={mk} value={mk}>
+                    {formatMonthKeyLabel(mk, language)}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="md:col-span-2 p-5 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800/60 flex flex-col justify-between gap-4">
+                <div>
+                  <span className="text-[10px] font-black uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                    {isPT ? 'Seu código exclusivo' : 'Your unique code'}
+                  </span>
+                  {myReferralCode ? (
+                    <div className="text-2xl sm:text-3xl font-mono font-black tracking-[0.18em] text-gray-900 dark:text-white mt-1 select-all">
+                      {myReferralCode}
+                    </div>
+                  ) : (
+                    <div className="mt-2">
+                      <button
+                        type="button"
+                        onClick={handleGenerateRefCode}
+                        disabled={generatingRefCode}
+                        className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold disabled:opacity-50"
+                      >
+                        {generatingRefCode
+                          ? (isPT ? 'Gerando...' : 'Generating...')
+                          : (isPT ? 'Gerar meu código' : 'Generate my code')}
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {myReferralCode && (
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={handleCopyRefCode}
+                      className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      {copiedRefCode ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{copiedRefCode ? (isPT ? 'Código copiado!' : 'Copied!') : (isPT ? 'Copiar código' : 'Copy code')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCopyRefLink}
+                      className="px-4 py-2 rounded-xl bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-700 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      {copiedRefLink ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Link2 className="w-3.5 h-3.5" />}
+                      <span>{copiedRefLink ? (isPT ? 'Link copiado!' : 'Link copied!') : (isPT ? 'Copiar link de convite' : 'Copy invite link')}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 md:grid-cols-1 gap-3">
+                <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60">
+                  <p className="text-[10px] font-black uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                    {isPT ? 'No mês selecionado' : 'Selected month'}
+                  </p>
+                  <p className="text-3xl font-black text-emerald-700 dark:text-emerald-300 mt-1">
+                    {monthlyReferrals.length}
+                  </p>
+                </div>
+                <div className="p-4 rounded-2xl bg-gray-50 dark:bg-gray-700/40 border border-gray-200 dark:border-gray-600">
+                  <p className="text-[10px] font-black uppercase tracking-wider text-gray-500 dark:text-gray-400">
+                    {isPT ? 'Total geral' : 'All-time total'}
+                  </p>
+                  <p className="text-3xl font-black text-gray-900 dark:text-white mt-1">
+                    {myReferrals.length}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <h5 className="text-xs font-black uppercase tracking-wider text-gray-500 dark:text-gray-400 mb-3 flex items-center gap-1.5">
+                <Users className="w-3.5 h-3.5" />
+                {isPT
+                  ? `Indicações em ${formatMonthKeyLabel(referralMonth, language)}`
+                  : `Referrals in ${formatMonthKeyLabel(referralMonth, language)}`}
+              </h5>
+              {monthlyReferrals.length === 0 ? (
+                <div className="p-5 rounded-xl border border-dashed border-gray-200 dark:border-gray-700 text-center text-xs text-gray-500 dark:text-gray-400">
+                  {isPT
+                    ? 'Nenhuma indicação registrada neste mês ainda.'
+                    : 'No referrals recorded for this month yet.'}
+                </div>
+              ) : (
+                <div className="divide-y divide-gray-100 dark:divide-gray-700 rounded-xl border border-gray-200 dark:border-gray-700 overflow-hidden">
+                  {monthlyReferrals.map((ref) => (
+                    <div key={ref.id} className="px-4 py-3 flex items-center justify-between bg-gray-50/50 dark:bg-gray-900/30 text-xs">
+                      <span className="font-bold text-gray-800 dark:text-white">{ref.referredName}</span>
+                      <span className="text-gray-500 dark:text-gray-400">
+                        {ref.createdAt ? new Date(ref.createdAt).toLocaleDateString(language) : ''}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 

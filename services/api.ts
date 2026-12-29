@@ -1,6 +1,12 @@
 
-import { User, PersonalTransaction, Investment, CalendarEvent, Plan, BillingCycle, Language, CreditCard, CreditTransaction, Subscription, SystemNotification, Goal, Currency, WishlistItem, MonthlyBudget, MonthlyBudgetItem } from '../types';
+import { User, PersonalTransaction, Investment, CalendarEvent, Plan, BillingCycle, Language, CreditCard, CreditTransaction, Subscription, SystemNotification, Goal, Currency, WishlistItem, MonthlyBudget, MonthlyBudgetItem, ReferralCodeDoc, ReferralRecord } from '../types';
 import { db, auth } from './firebase';
+import {
+    generateReferralCodeCandidate,
+    getCurrentMonthKey,
+    getShortDisplayName,
+    normalizeReferralCode,
+} from '../utils/referrals';
 import { 
     collection, 
     doc, 
@@ -745,6 +751,145 @@ export const api = {
         } catch (error) {
             handleFirestoreError(error, OperationType.WRITE, `monthly_budgets/${docId}`);
             return { error: true };
+        }
+    },
+    validateReferralCode: async (rawCode: string): Promise<{
+        valid: boolean;
+        code?: string;
+        ownerId?: string;
+        ownerName?: string;
+        message?: string;
+    }> => {
+        const code = normalizeReferralCode(rawCode);
+        if (!code || code.length < 4) {
+            return { valid: false, message: 'Código inválido. Digite pelo menos 4 caracteres.' };
+        }
+        try {
+            const snap = await getDoc(doc(db, 'referral_codes', code));
+            if (!snap.exists()) {
+                return { valid: false, message: 'Código de indicação não encontrado.' };
+            }
+            const data = snap.data() as ReferralCodeDoc;
+            if (!data.active) {
+                return { valid: false, message: 'Este código de indicação não está mais ativo.' };
+            }
+            return {
+                valid: true,
+                code: data.code || code,
+                ownerId: data.ownerId,
+                ownerName: data.ownerName || 'Usuário Money Dashs',
+            };
+        } catch (error) {
+            console.warn('Erro ao validar código de indicação:', error);
+            return { valid: false, message: 'Não foi possível validar o código agora. Tente novamente.' };
+        }
+    },
+    ensureUserReferralCode: async (uid: string, fullName?: string): Promise<string | null> => {
+        const targetUid = uid || auth.currentUser?.uid;
+        if (!targetUid) return null;
+        try {
+            const userRef = doc(db, 'users', targetUid);
+            const userSnap = await getDoc(userRef);
+            const existingCode = userSnap.exists()
+                ? normalizeReferralCode(userSnap.data()?.referralCode || '')
+                : '';
+
+            if (existingCode && existingCode.length >= 4) {
+                const codeRef = doc(db, 'referral_codes', existingCode);
+                const codeSnap = await getDoc(codeRef);
+                if (codeSnap.exists() && codeSnap.data()?.ownerId === targetUid) {
+                    return existingCode;
+                }
+                if (!codeSnap.exists()) {
+                    await setDoc(codeRef, {
+                        code: existingCode,
+                        ownerId: targetUid,
+                        ownerName: getShortDisplayName(fullName || userSnap.data()?.name),
+                        active: true,
+                        createdAt: new Date().toISOString(),
+                    });
+                    return existingCode;
+                }
+            }
+
+            // Generate a guaranteed-unique code
+            let chosenCode = '';
+            for (let attempt = 0; attempt < 6; attempt++) {
+                const seed = attempt === 0 ? targetUid : undefined;
+                const candidate = generateReferralCodeCandidate(
+                    fullName || (userSnap.exists() ? userSnap.data()?.name : undefined),
+                    seed
+                );
+                const codeSnap = await getDoc(doc(db, 'referral_codes', candidate));
+                if (!codeSnap.exists()) {
+                    chosenCode = candidate;
+                    break;
+                }
+            }
+            if (!chosenCode) {
+                chosenCode = `MD-${targetUid.slice(0, 8).toUpperCase().replace(/[^A-Z0-9]/g, 'X')}`;
+            }
+
+            const nowIso = new Date().toISOString();
+            await setDoc(doc(db, 'referral_codes', chosenCode), {
+                code: chosenCode,
+                ownerId: targetUid,
+                ownerName: getShortDisplayName(fullName || (userSnap.exists() ? userSnap.data()?.name : undefined)),
+                active: true,
+                createdAt: nowIso,
+            });
+            await updateDoc(userRef, { referralCode: chosenCode });
+            return chosenCode;
+        } catch (error) {
+            console.warn('Erro ao gerar código de indicação:', error);
+            return null;
+        }
+    },
+    registerReferral: async (params: {
+        referredUserId: string;
+        referredName: string;
+        referrerCode: string;
+        referrerId: string;
+    }): Promise<{ success: boolean; error?: string }> => {
+        const code = normalizeReferralCode(params.referrerCode);
+        const nowIso = new Date().toISOString();
+        try {
+            if (!params.referredUserId || !params.referrerId || params.referredUserId === params.referrerId) {
+                return { success: false, error: 'Autoindicação não permitida.' };
+            }
+            await setDoc(doc(db, 'referrals', params.referredUserId), {
+                referrerId: params.referrerId,
+                referrerCode: code,
+                referredUserId: params.referredUserId,
+                referredName: getShortDisplayName(params.referredName),
+                monthKey: getCurrentMonthKey(),
+                createdAt: nowIso,
+            });
+            return { success: true };
+        } catch (error) {
+            console.warn('Erro ao registrar indicação:', error);
+            return { success: false, error: 'Não foi possível registrar a indicação.' };
+        }
+    },
+    getMyReferrals: async (token: string): Promise<ReferralRecord[]> => {
+        const uid = token || auth.currentUser?.uid;
+        if (!uid) return [];
+        try {
+            const q = query(collection(db, 'referrals'), where('referrerId', '==', uid));
+            const snap = await getDocs(q);
+            return snap.docs.map(d => ({ ...d.data(), id: d.id } as ReferralRecord));
+        } catch (error) {
+            console.warn('Erro ao buscar indicações:', error);
+            return [];
+        }
+    },
+    getAllReferrals: async (): Promise<ReferralRecord[]> => {
+        try {
+            const snap = await getDocs(collection(db, 'referrals'));
+            return snap.docs.map(d => ({ ...d.data(), id: d.id } as ReferralRecord));
+        } catch (error) {
+            console.warn('Erro ao buscar todas as indicações:', error);
+            return [];
         }
     }
 };

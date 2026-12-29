@@ -1,6 +1,6 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
-import { User, Plan, SystemNotification } from '../types';
+import { User, Plan, SystemNotification, ReferralRecord } from '../types';
 import { api } from '../services/api';
 import { db, handleFirestoreError, OperationType } from '../services/firebase';
 import { collection, onSnapshot, query } from 'firebase/firestore';
@@ -9,7 +9,8 @@ import { UsersIcon } from '../components/icons/UsersIcon';
 import { CheckCircleIcon } from '../components/icons/CheckCircleIcon';
 import { ClockIcon } from '../components/icons/ClockIcon';
 import { DollarSignIcon } from '../components/icons/DollarSignIcon';
-import { Download, X, Info, Briefcase, MapPin, HelpCircle, CreditCard as CreditCardIcon, Calendar, Send, Megaphone, Trash2, Mail } from 'lucide-react';
+import { Download, X, Info, Briefcase, MapPin, HelpCircle, CreditCard as CreditCardIcon, Calendar, Send, Megaphone, Trash2, Mail, Gift, Trophy } from 'lucide-react';
+import { formatMonthKeyLabel, getCurrentMonthKey } from '../utils/referrals';
 
 const PLAN_PRICES = {
     FREE: { MONTHLY: 0, ANNUAL: 0 },
@@ -80,7 +81,9 @@ const Admin: React.FC<AdminProps> = ({ token }) => {
 
     // Messaging & Alerts States
     const [sentNotifications, setSentNotifications] = useState<SystemNotification[]>([]);
-    const [activeTab, setActiveTab] = useState<'users' | 'messages'>('users');
+    const [referrals, setReferrals] = useState<ReferralRecord[]>([]);
+    const [referralMonthFilter, setReferralMonthFilter] = useState<string>(getCurrentMonthKey());
+    const [activeTab, setActiveTab] = useState<'users' | 'messages' | 'referrals'>('users');
     const [msgTarget, setMsgTarget] = useState<string>('all'); // 'all' or specific userId
     const [msgTitle, setMsgTitle] = useState<string>('');
     const [msgBody, setMsgBody] = useState<string>('');
@@ -137,11 +140,67 @@ const Admin: React.FC<AdminProps> = ({ token }) => {
             handleFirestoreError(error, OperationType.LIST, 'notifications');
         });
 
+        const qReferrals = query(collection(db, 'referrals'));
+        const unsubscribeReferrals = onSnapshot(qReferrals, (snap) => {
+            const list = snap.docs.map(doc => ({ ...doc.data(), id: doc.id } as ReferralRecord));
+            list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+            setReferrals(list);
+        }, (error) => {
+            console.warn('Erro ao carregar indicações no admin:', error);
+        });
+
         return () => {
             unsubscribe();
             unsubscribeNotifs();
+            unsubscribeReferrals();
         };
     }, []);
+
+    const currentMonthKey = getCurrentMonthKey();
+
+    const availableReferralMonths = useMemo(() => {
+        const set = new Set<string>([currentMonthKey]);
+        referrals.forEach(r => {
+            if (r.monthKey) set.add(r.monthKey);
+        });
+        return Array.from(set).sort((a, b) => b.localeCompare(a));
+    }, [referrals, currentMonthKey]);
+
+    const referralsInSelectedMonth = useMemo(
+        () => referrals.filter(r => r.monthKey === referralMonthFilter),
+        [referrals, referralMonthFilter]
+    );
+
+    const referralCountsByUser = useMemo(() => {
+        const map: Record<string, { month: number; total: number; currentMonth: number }> = {};
+        referrals.forEach(r => {
+            if (!map[r.referrerId]) map[r.referrerId] = { month: 0, total: 0, currentMonth: 0 };
+            map[r.referrerId].total += 1;
+            if (r.monthKey === referralMonthFilter) map[r.referrerId].month += 1;
+            if (r.monthKey === currentMonthKey) map[r.referrerId].currentMonth += 1;
+        });
+        return map;
+    }, [referrals, referralMonthFilter, currentMonthKey]);
+
+    const referralLeaderboard = useMemo(() => {
+        return users
+            .map(u => {
+                const counts = u.id ? (referralCountsByUser[u.id] || { month: 0, total: 0, currentMonth: 0 }) : { month: 0, total: 0, currentMonth: 0 };
+                return {
+                    user: u,
+                    monthCount: counts.month,
+                    totalCount: counts.total,
+                };
+            })
+            .filter(item => item.totalCount > 0 || Boolean(item.user.referralCode))
+            .sort((a, b) => b.monthCount - a.monthCount || b.totalCount - a.totalCount);
+    }, [users, referralCountsByUser]);
+
+    const topReferrerOfMonth = useMemo(() => {
+        const first = referralLeaderboard[0];
+        if (!first || first.monthCount === 0) return null;
+        return first;
+    }, [referralLeaderboard]);
 
     useEffect(() => {
         if (adminToast) {
@@ -477,6 +536,21 @@ const Admin: React.FC<AdminProps> = ({ token }) => {
                     Mural de Comunicados / Alertas
                     {activeTab === 'messages' && <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-blue-600 dark:bg-blue-400 rounded-full" />}
                 </button>
+                <button
+                    onClick={() => setActiveTab('referrals')}
+                    className={`pb-3 text-sm font-black uppercase tracking-wider transition-all relative flex items-center gap-2 ${
+                        activeTab === 'referrals' 
+                            ? 'text-indigo-600 dark:text-indigo-400' 
+                            : 'text-gray-400 hover:text-gray-600 dark:hover:text-gray-300'
+                    }`}
+                >
+                    <Gift className="h-4 w-4" />
+                    Indicações
+                    <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300 font-black">
+                        {referrals.filter(r => r.monthKey === currentMonthKey).length}
+                    </span>
+                    {activeTab === 'referrals' && <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-indigo-600 dark:bg-indigo-400 rounded-full" />}
+                </button>
             </div>
 
             {/* Admin Toast Alerts */}
@@ -526,6 +600,20 @@ const Admin: React.FC<AdminProps> = ({ token }) => {
                                                 <div>
                                                     <div className="text-sm font-medium text-gray-900 dark:text-white">{user.name || 'Sem nome'}</div>
                                                     <div className="text-xs text-gray-500">{user.email}</div>
+                                                    {(user.referralCode || (user.id && referralCountsByUser[user.id]?.currentMonth)) && (
+                                                        <div className="flex items-center gap-2 mt-1 flex-wrap">
+                                                            {user.referralCode && (
+                                                                <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300">
+                                                                    {user.referralCode}
+                                                                </span>
+                                                            )}
+                                                            {user.id && (referralCountsByUser[user.id]?.currentMonth || 0) > 0 && (
+                                                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300">
+                                                                    {referralCountsByUser[user.id].currentMonth} ind./mês
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    )}
                                                 </div>
                                             </div>
                                         </td>
@@ -754,6 +842,167 @@ const Admin: React.FC<AdminProps> = ({ token }) => {
                 </div>
             )}
 
+            {activeTab === 'referrals' && (
+                <div className="space-y-6 animate-fade-in">
+                    {/* Header / Month Filter */}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white dark:bg-slate-800 rounded-2xl p-5 border border-gray-200 dark:border-gray-700">
+                        <div>
+                            <h3 className="text-base font-black text-gray-900 dark:text-white flex items-center gap-2">
+                                <Gift className="w-5 h-5 text-indigo-600" />
+                                Controle de Indicações
+                            </h3>
+                            <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                                Acompanhe o código de cada usuário e quantas contas novas foram indicadas por mês.
+                            </p>
+                        </div>
+                        <select
+                            value={referralMonthFilter}
+                            onChange={(e) => setReferralMonthFilter(e.target.value)}
+                            className="px-4 py-2.5 text-xs font-bold rounded-xl border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-slate-900 text-gray-800 dark:text-white outline-none capitalize"
+                        >
+                            {availableReferralMonths.map(mk => (
+                                <option key={mk} value={mk}>
+                                    {formatMonthKeyLabel(mk, 'pt-BR')}
+                                </option>
+                            ))}
+                        </select>
+                    </div>
+
+                    {/* KPI Row */}
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+                        <MetricCard
+                            title="Indicações no mês"
+                            value={referralsInSelectedMonth.length.toString()}
+                            icon={<div className="p-3 bg-emerald-50 dark:bg-emerald-900/20 rounded-2xl"><Gift className="h-6 w-6 text-emerald-600" /></div>}
+                            valueClassName="text-emerald-600 font-black"
+                        />
+                        <MetricCard
+                            title="Total geral de indicações"
+                            value={referrals.length.toString()}
+                            icon={<div className="p-3 bg-blue-50 dark:bg-blue-900/20 rounded-2xl"><UsersIcon className="h-6 w-6 text-blue-600" /></div>}
+                            valueClassName="text-blue-600 font-black"
+                        />
+                        <MetricCard
+                            title="Destaque do mês"
+                            value={topReferrerOfMonth ? `${topReferrerOfMonth.user.name?.split(' ')[0] || 'Usuário'} (${topReferrerOfMonth.monthCount})` : '—'}
+                            icon={<div className="p-3 bg-amber-50 dark:bg-amber-900/20 rounded-2xl"><Trophy className="h-6 w-6 text-amber-500" /></div>}
+                            valueClassName="text-amber-600 font-black"
+                        />
+                    </div>
+
+                    {/* Leaderboard per user */}
+                    <div className="bg-white dark:bg-slate-800 rounded-2xl border border-gray-200 dark:border-gray-700 overflow-hidden">
+                        <div className="px-6 py-4 border-b border-gray-100 dark:border-gray-700">
+                            <h4 className="text-xs font-black uppercase tracking-wider text-gray-600 dark:text-gray-300">
+                                Ranking por Usuário ({formatMonthKeyLabel(referralMonthFilter, 'pt-BR')})
+                            </h4>
+                        </div>
+                        <div className="overflow-x-auto">
+                            <table className="w-full text-left">
+                                <thead>
+                                    <tr className="bg-gray-50 dark:bg-slate-900/50 border-b border-gray-200 dark:border-gray-700">
+                                        <th className="px-6 py-3 text-[11px] font-bold text-gray-500 uppercase">Usuário</th>
+                                        <th className="px-6 py-3 text-[11px] font-bold text-gray-500 uppercase">Código</th>
+                                        <th className="px-6 py-3 text-[11px] font-bold text-gray-500 uppercase text-center">No mês</th>
+                                        <th className="px-6 py-3 text-[11px] font-bold text-gray-500 uppercase text-center">Total geral</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-gray-100 dark:divide-gray-700">
+                                    {referralLeaderboard.length === 0 ? (
+                                        <tr>
+                                            <td colSpan={4} className="px-6 py-10 text-center text-xs text-gray-400 italic">
+                                                Nenhum código ou indicação registrada ainda.
+                                            </td>
+                                        </tr>
+                                    ) : (
+                                        referralLeaderboard.map(({ user: u, monthCount, totalCount }) => (
+                                            <tr key={u.id} className="hover:bg-gray-50 dark:hover:bg-slate-700/30">
+                                                <td className="px-6 py-3">
+                                                    <div className="text-sm font-semibold text-gray-900 dark:text-white">{u.name || 'Sem nome'}</div>
+                                                    <div className="text-xs text-gray-500">{u.email}</div>
+                                                </td>
+                                                <td className="px-6 py-3">
+                                                    <span className="font-mono text-xs font-bold px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300">
+                                                        {u.referralCode || '—'}
+                                                    </span>
+                                                </td>
+                                                <td className="px-6 py-3 text-center">
+                                                    <span className={`inline-flex items-center justify-center min-w-[2rem] px-2 py-0.5 rounded-full text-xs font-black ${
+                                                        monthCount > 0
+                                                            ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
+                                                            : 'bg-gray-100 text-gray-500 dark:bg-gray-700 dark:text-gray-400'
+                                                    }`}>
+                                                        {monthCount}
+                                                    </span>
+                                                </td>
+                                                <td className="px-6 py-3 text-center text-sm font-bold text-gray-800 dark:text-white">
+                                                    {totalCount}
+                                                </td>
+                                            </tr>
+                                        ))
+                                    )}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    {/* Recent referral events */}
+                    <div className="bg-white dark:bg-slate-800 rounded-2xl border border-gray-200 dark:border-gray-700 overflow-hidden">
+                        <div className="px-6 py-4 border-b border-gray-100 dark:border-gray-700">
+                            <h4 className="text-xs font-black uppercase tracking-wider text-gray-600 dark:text-gray-300">
+                                Histórico de Indicações ({formatMonthKeyLabel(referralMonthFilter, 'pt-BR')})
+                            </h4>
+                        </div>
+                        <div className="overflow-x-auto">
+                            <table className="w-full text-left">
+                                <thead>
+                                    <tr className="bg-gray-50 dark:bg-slate-900/50 border-b border-gray-200 dark:border-gray-700">
+                                        <th className="px-6 py-3 text-[11px] font-bold text-gray-500 uppercase">Quem indicou</th>
+                                        <th className="px-6 py-3 text-[11px] font-bold text-gray-500 uppercase">Novo usuário</th>
+                                        <th className="px-6 py-3 text-[11px] font-bold text-gray-500 uppercase">Código usado</th>
+                                        <th className="px-6 py-3 text-[11px] font-bold text-gray-500 uppercase">Data</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-gray-100 dark:divide-gray-700">
+                                    {referralsInSelectedMonth.length === 0 ? (
+                                        <tr>
+                                            <td colSpan={4} className="px-6 py-10 text-center text-xs text-gray-400 italic">
+                                                Nenhuma indicação neste mês.
+                                            </td>
+                                        </tr>
+                                    ) : (
+                                        referralsInSelectedMonth.map((ref) => {
+                                            const referrer = users.find(u => u.id === ref.referrerId);
+                                            const referred = users.find(u => u.id === ref.referredUserId);
+                                            return (
+                                                <tr key={ref.id} className="text-xs hover:bg-gray-50 dark:hover:bg-slate-700/30">
+                                                    <td className="px-6 py-3">
+                                                        <div className="font-bold text-gray-900 dark:text-white">{referrer?.name || 'Usuário'}</div>
+                                                        {referrer?.email && <div className="text-[11px] text-gray-500">{referrer.email}</div>}
+                                                    </td>
+                                                    <td className="px-6 py-3">
+                                                        <div className="font-semibold text-gray-800 dark:text-gray-200">{referred?.name || ref.referredName}</div>
+                                                        {referred?.email && <div className="text-[11px] text-gray-500">{referred.email}</div>}
+                                                    </td>
+                                                    <td className="px-6 py-3">
+                                                        <span className="font-mono font-bold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-900/30 px-2 py-0.5 rounded">
+                                                            {ref.referrerCode}
+                                                        </span>
+                                                    </td>
+                                                    <td className="px-6 py-3 text-gray-500">
+                                                        {ref.createdAt ? new Date(ref.createdAt).toLocaleString('pt-BR') : '—'}
+                                                    </td>
+                                                </tr>
+                                            );
+                                        })
+                                    )}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            )}
+
             {/* Modal de Detalhes completos do Usuário */}
             {selectedUser && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
@@ -927,6 +1176,26 @@ const Admin: React.FC<AdminProps> = ({ token }) => {
                                             {getFormattedDuration(selectedUser.createdAt)}
                                         </p>
                                     </div>
+                                    <div>
+                                        <p className="text-[9px] font-bold text-gray-400 uppercase">Código de Indicação</p>
+                                        <p className="font-mono font-bold text-indigo-600 dark:text-indigo-400">
+                                            {selectedUser.referralCode || '—'}
+                                        </p>
+                                    </div>
+                                    <div>
+                                        <p className="text-[9px] font-bold text-gray-400 uppercase">Indicações (Mês / Total)</p>
+                                        <p className="font-bold text-emerald-600 dark:text-emerald-400">
+                                            {selectedUser.id ? (referralCountsByUser[selectedUser.id]?.currentMonth || 0) : 0} / {selectedUser.id ? (referralCountsByUser[selectedUser.id]?.total || 0) : 0}
+                                        </p>
+                                    </div>
+                                    {selectedUser.referredByCode && (
+                                        <div>
+                                            <p className="text-[9px] font-bold text-gray-400 uppercase">Indicado pelo código</p>
+                                            <p className="font-mono font-bold text-gray-800 dark:text-gray-200">
+                                                {selectedUser.referredByCode}
+                                            </p>
+                                        </div>
+                                    )}
                                     <div>
                                         <p className="text-[9px] font-bold text-gray-400 uppercase">Status</p>
                                         <span className={`inline-block px-1.5 py-0.5 mt-0.5 rounded-full text-[8px] font-bold ${

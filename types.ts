@@ -129,7 +129,28 @@ export interface User {
   pushNotificationsDaysBefore?: number;
   customCategories?: string[];
   categoryRenames?: Record<string, string>;
+  referralCode?: string;
+  referredByCode?: string;
+  referredByUserId?: string;
   createdAt?: string;
+}
+
+export interface ReferralCodeDoc {
+  code: string;
+  ownerId: string;
+  ownerName: string;
+  active: boolean;
+  createdAt: string;
+}
+
+export interface ReferralRecord {
+  id: string;
+  referrerId: string;
+  referrerCode: string;
+  referredUserId: string;
+  referredName: string;
+  monthKey: string; // YYYY-MM
+  createdAt: string;
 }
 
 export interface SystemNotification {

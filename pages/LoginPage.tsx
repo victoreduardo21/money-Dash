@@ -24,8 +24,10 @@ import {
     ArrowLeft,
     Sparkles,
     AlertCircle,
-    Lock
+    Lock,
+    Gift
 } from 'lucide-react';
+import { PENDING_REFERRAL_STORAGE_KEY, normalizeReferralCode } from '../utils/referrals';
 
 const ArrowLeftIcon: React.FC<React.SVGProps<SVGSVGElement>> = (props) => (
     <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" {...props}>
@@ -68,6 +70,14 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin, onBack, initialMode = 'l
   const [onboardingObjective, setOnboardingObjective] = useState('');
   const [onboardingReason, setOnboardingReason] = useState('');
   const [regStep, setRegStep] = useState(1);
+
+  // Referral code states
+  const [referralInput, setReferralInput] = useState('');
+  const [referralStatus, setReferralStatus] = useState<'idle' | 'checking' | 'valid' | 'invalid'>('idle');
+  const [referralOwnerName, setReferralOwnerName] = useState('');
+  const [referralOwnerId, setReferralOwnerId] = useState('');
+  const [referralValidCode, setReferralValidCode] = useState('');
+  const [referralError, setReferralError] = useState('');
   
   // Verification states
   const [showVerification, setShowVerification] = useState(false);
@@ -88,6 +98,14 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin, onBack, initialMode = 'l
     setForgotVerified(false);
     setForgotStep('email');
     setError('');
+    try {
+      const savedRef = normalizeReferralCode(sessionStorage.getItem(PENDING_REFERRAL_STORAGE_KEY) || '');
+      if (savedRef && savedRef.length >= 4) {
+        setReferralInput(savedRef);
+      }
+    } catch {
+      // ignore
+    }
   }, [initialMode]);
 
   // Countdown effect for resending verification code
@@ -334,6 +352,9 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin, onBack, initialMode = 'l
           role: 'user',
           phoneVerified: true,
           emailVerified: true,
+          ...(referralStatus === 'valid' && referralValidCode && referralOwnerId
+            ? { referredByCode: referralValidCode, referredByUserId: referralOwnerId }
+            : {}),
           createdAt: new Date().toISOString()
       };
       
@@ -345,7 +366,26 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin, onBack, initialMode = 'l
           return;
       }
 
-      // 4. Log in immediately
+      // 4. Record referral attribution (if a valid friend code was entered) and generate own code
+      if (referralStatus === 'valid' && referralValidCode && referralOwnerId) {
+          await api.registerReferral({
+              referredUserId: user.uid,
+              referredName: name,
+              referrerCode: referralValidCode,
+              referrerId: referralOwnerId,
+          });
+          try {
+              sessionStorage.removeItem(PENDING_REFERRAL_STORAGE_KEY);
+          } catch {
+              // ignore
+          }
+      }
+      const ownCode = await api.ensureUserReferralCode(user.uid, name);
+      if (ownCode) {
+          newUser.referralCode = ownCode;
+      }
+
+      // 5. Log in immediately
       onLogin(newUser, user.uid);
     } catch (e: any) {
       let msg = 'Ocorreu um erro ao processar sua solicitação.';
@@ -416,6 +456,32 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin, onBack, initialMode = 'l
 
                 if (password.length < 6) {
                     return setError("A senha deve ter no mínimo 6 caracteres.");
+                }
+
+                // If the user filled in a referral code, validate it exists in Firestore
+                const cleanRef = normalizeReferralCode(referralInput);
+                if (cleanRef.length > 0) {
+                    if (referralStatus === 'valid' && referralValidCode === cleanRef) {
+                        setRegStep(2);
+                        return;
+                    }
+                    setIsLoading(true);
+                    setReferralStatus('checking');
+                    const check = await api.validateReferralCode(cleanRef);
+                    setIsLoading(false);
+                    if (!check.valid || !check.ownerId || !check.code) {
+                        setReferralStatus('invalid');
+                        setReferralOwnerName('');
+                        setReferralOwnerId('');
+                        setReferralValidCode('');
+                        setReferralError(check.message || 'Código de indicação não encontrado.');
+                        return setError(check.message || 'Código de indicação não encontrado. Confira o código ou deixe o campo em branco.');
+                    }
+                    setReferralStatus('valid');
+                    setReferralOwnerName(check.ownerName || 'Usuário');
+                    setReferralOwnerId(check.ownerId);
+                    setReferralValidCode(check.code);
+                    setReferralError('');
                 }
 
                 // Advance to Step 2
@@ -1059,6 +1125,83 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin, onBack, initialMode = 'l
                                             className={inputClasses} 
                                         />
                                     </div>
+
+                                    {!isLoginMode && regStep === 1 && (
+                                        <div>
+                                            <div className="flex items-center justify-between mb-1 ml-1">
+                                                <label className="text-xs font-bold text-gray-500 uppercase flex items-center gap-1">
+                                                    <Gift className="w-3.5 h-3.5 text-blue-600" />
+                                                    <span>Código de Indicação</span>
+                                                    <span className="text-[10px] font-medium text-gray-400 normal-case">(opcional)</span>
+                                                </label>
+                                                {referralStatus === 'valid' && (
+                                                    <span className="text-[10px] text-emerald-600 font-bold">
+                                                        ✓ Válido ({referralOwnerName})
+                                                    </span>
+                                                )}
+                                            </div>
+                                            <div className="flex gap-2">
+                                                <input
+                                                    type="text"
+                                                    value={referralInput}
+                                                    onChange={(e) => {
+                                                        const normalized = normalizeReferralCode(e.target.value);
+                                                        setReferralInput(normalized);
+                                                        setReferralStatus('idle');
+                                                        setReferralOwnerName('');
+                                                        setReferralOwnerId('');
+                                                        setReferralValidCode('');
+                                                        setReferralError('');
+                                                    }}
+                                                    placeholder="Ex: MD-JOA4F2"
+                                                    maxLength={20}
+                                                    className={`${inputClasses} uppercase tracking-wider font-mono ${
+                                                        referralStatus === 'valid'
+                                                            ? 'border-emerald-400'
+                                                            : referralStatus === 'invalid'
+                                                                ? 'border-red-400'
+                                                                : ''
+                                                    }`}
+                                                />
+                                                <button
+                                                    type="button"
+                                                    disabled={!referralInput.trim() || referralStatus === 'checking'}
+                                                    onClick={async () => {
+                                                        const clean = normalizeReferralCode(referralInput);
+                                                        if (!clean) return;
+                                                        setReferralStatus('checking');
+                                                        setReferralError('');
+                                                        const check = await api.validateReferralCode(clean);
+                                                        if (check.valid && check.code && check.ownerId) {
+                                                            setReferralStatus('valid');
+                                                            setReferralOwnerName(check.ownerName || 'Usuário');
+                                                            setReferralOwnerId(check.ownerId);
+                                                            setReferralValidCode(check.code);
+                                                        } else {
+                                                            setReferralStatus('invalid');
+                                                            setReferralOwnerName('');
+                                                            setReferralOwnerId('');
+                                                            setReferralValidCode('');
+                                                            setReferralError(check.message || 'Código não encontrado.');
+                                                        }
+                                                    }}
+                                                    className="px-4 py-3 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold text-xs border border-blue-200 whitespace-nowrap disabled:opacity-50 transition-colors cursor-pointer"
+                                                >
+                                                    {referralStatus === 'checking' ? 'Validando...' : 'Validar'}
+                                                </button>
+                                            </div>
+                                            {referralStatus === 'valid' && (
+                                                <p className="text-[11px] text-emerald-600 font-bold mt-1 ml-1">
+                                                    Indicado por {referralOwnerName}. Código confirmado!
+                                                </p>
+                                            )}
+                                            {referralStatus === 'invalid' && referralError && (
+                                                <p className="text-[11px] text-red-600 font-bold mt-1 ml-1">
+                                                    {referralError}
+                                                </p>
+                                            )}
+                                        </div>
+                                    )}
                                 </>
                             )}
 
