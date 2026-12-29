@@ -23,7 +23,8 @@ import {
     KeyRound, 
     ArrowLeft,
     Sparkles,
-    AlertCircle
+    AlertCircle,
+    Lock
 } from 'lucide-react';
 
 const ArrowLeftIcon: React.FC<React.SVGProps<SVGSVGElement>> = (props) => (
@@ -52,6 +53,17 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin, onBack, initialMode = 'l
   const [isLoading, setIsLoading] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
 
+  // Token-verified password recovery states
+  const [showForgotPassword, setShowForgotPassword] = useState(false);
+  const [forgotStep, setForgotStep] = useState<'email' | 'token' | 'reset' | 'done'>('email');
+  const [forgotEmail, setForgotEmail] = useState('');
+  const [forgotToken, setForgotToken] = useState('');
+  const [forgotCountdown, setForgotCountdown] = useState(0);
+  const [forgotMsg, setForgotMsg] = useState('');
+  const [forgotErr, setForgotErr] = useState('');
+  const [forgotBusy, setForgotBusy] = useState(false);
+  const [forgotVerified, setForgotVerified] = useState(false);
+
   // Onboarding states
   const [onboardingObjective, setOnboardingObjective] = useState('');
   const [onboardingReason, setOnboardingReason] = useState('');
@@ -72,6 +84,9 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin, onBack, initialMode = 'l
     setOnboardingObjective('');
     setOnboardingReason('');
     setShowVerification(false);
+    setShowForgotPassword(false);
+    setForgotVerified(false);
+    setForgotStep('email');
     setError('');
   }, [initialMode]);
 
@@ -85,6 +100,17 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin, onBack, initialMode = 'l
     }
     return () => clearInterval(timer);
   }, [showVerification, countdown]);
+
+  // Countdown effect for password recovery token resend
+  useEffect(() => {
+    let timer: any;
+    if (showForgotPassword && forgotStep === 'token' && forgotCountdown > 0) {
+      timer = setInterval(() => {
+        setForgotCountdown(prev => Math.max(0, prev - 1));
+      }, 1000);
+    }
+    return () => clearInterval(timer);
+  }, [showForgotPassword, forgotStep, forgotCountdown]);
 
   const formatPhone = (val: string) => {
     const raw = val.replace(/\D/g, '');
@@ -134,19 +160,142 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin, onBack, initialMode = 'l
     }
   };
 
-  const handleForgotPassword = async () => {
-    if (!email) {
-      return setError('Por favor, digite seu e-mail para recuperar a senha.');
-    }
-    setIsResetting(true);
+  const safeParseJsonResponse = async (res: Response) => {
+    const raw = await res.text();
+    if (!raw) return null;
     try {
-      await sendPasswordResetEmail(auth, email.trim().toLowerCase());
-      setError('E-mail de recuperação enviado! Verifique sua caixa de entrada.');
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  };
+
+  const openForgotPassword = () => {
+    setForgotEmail(email.trim().toLowerCase());
+    setForgotToken('');
+    setForgotStep('email');
+    setForgotCountdown(0);
+    setForgotMsg('');
+    setForgotErr('');
+    setForgotVerified(false);
+    setError('');
+    setShowForgotPassword(true);
+  };
+
+  const closeForgotPassword = () => {
+    setShowForgotPassword(false);
+    setForgotStep('email');
+    setForgotToken('');
+    setForgotCountdown(0);
+    setForgotMsg('');
+    setForgotErr('');
+    setForgotVerified(false);
+  };
+
+  const handleSendForgotToken = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const cleanEmail = forgotEmail.trim().toLowerCase();
+    if (!isValidEmail(cleanEmail)) {
+      setForgotErr('Digite um e-mail válido para receber o token de verificação.');
+      return;
+    }
+    setForgotBusy(true);
+    setForgotErr('');
+    setForgotMsg('');
+    try {
+      const res = await fetch('/api/email/send-verification', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: cleanEmail,
+          purpose: 'recuperação de senha',
+          language: 'pt-BR',
+        }),
+      });
+      const data = await safeParseJsonResponse(res);
+      if (!res.ok || !data?.success) {
+        setForgotErr(data?.error || 'Não foi possível enviar o token para este e-mail. Tente novamente.');
+        return;
+      }
+      setForgotEmail(cleanEmail);
+      setForgotToken('');
+      setForgotVerified(false);
+      setForgotStep('token');
+      setForgotCountdown(45);
+      setForgotMsg(`Token de 6 dígitos enviado para ${cleanEmail}. Verifique sua caixa de entrada e spam.`);
+    } catch {
+      setForgotErr('Erro de conexão ao enviar o token por e-mail.');
+    } finally {
+      setForgotBusy(false);
+    }
+  };
+
+  const handleVerifyForgotToken = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanEmail = forgotEmail.trim().toLowerCase();
+    const cleanToken = forgotToken.replace(/\D/g, '');
+    if (cleanToken.length !== 6) {
+      setForgotErr('Digite os 6 dígitos do token recebido no seu e-mail.');
+      return;
+    }
+    setForgotBusy(true);
+    setForgotErr('');
+    setForgotMsg('');
+    try {
+      const res = await fetch('/api/email/verify-code', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: cleanEmail,
+          code: cleanToken,
+          language: 'pt-BR',
+        }),
+      });
+      const data = await safeParseJsonResponse(res);
+      if (!res.ok || !data?.success || !data?.verified) {
+        setForgotErr(data?.error || 'Token inválido ou expirado. Confira o código ou solicite um novo.');
+        return;
+      }
+      setForgotVerified(true);
+      setForgotStep('reset');
+      setForgotMsg('E-mail validado com sucesso! Agora você pode concluir a recuperação de senha.');
+    } catch {
+      setForgotErr('Erro de conexão ao validar o token.');
+    } finally {
+      setForgotBusy(false);
+    }
+  };
+
+  const handleConfirmPasswordReset = async () => {
+    if (!forgotVerified) {
+      setForgotErr('Valide o token enviado ao seu e-mail antes de continuar.');
+      setForgotStep('email');
+      return;
+    }
+    const cleanEmail = forgotEmail.trim().toLowerCase();
+    setIsResetting(true);
+    setForgotBusy(true);
+    setForgotErr('');
+    setForgotMsg('');
+    try {
+      await sendPasswordResetEmail(auth, cleanEmail);
+      setEmail(cleanEmail);
+      setForgotStep('done');
+      setForgotMsg(`Link seguro de redefinição de senha enviado para ${cleanEmail}.`);
     } catch (e: any) {
-      console.error(e);
-      setError('Erro ao enviar e-mail de recuperação.');
+      if (e?.code === 'auth/user-not-found') {
+        setForgotErr('Não encontramos nenhuma conta cadastrada com este e-mail.');
+      } else if (e?.code === 'auth/too-many-requests') {
+        setForgotErr('Muitas tentativas seguidas. Aguarde alguns minutos e tente novamente.');
+      } else if (e?.code === 'auth/invalid-email') {
+        setForgotErr('O formato do e-mail é inválido.');
+      } else {
+        console.error('Password reset error:', e);
+        setForgotErr('Erro ao enviar o link de redefinição de senha.');
+      }
     } finally {
       setIsResetting(false);
+      setForgotBusy(false);
     }
   };
 
@@ -199,17 +348,25 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin, onBack, initialMode = 'l
       // 4. Log in immediately
       onLogin(newUser, user.uid);
     } catch (e: any) {
-      console.error("Auth Error:", e);
       let msg = 'Ocorreu um erro ao processar sua solicitação.';
-      
-      if (e.code === 'auth/email-already-in-use') {
+      const expectedCodes = [
+        'auth/email-already-in-use',
+        'auth/weak-password',
+        'auth/invalid-email',
+        'auth/too-many-requests',
+      ];
+      if (!expectedCodes.includes(e?.code)) {
+        console.error("Auth Error:", e);
+      }
+
+      if (e.code === 'auth/email-already-in-use' || e.message?.includes('auth/email-already-in-use')) {
           msg = 'Este e-mail já está cadastrado. Faça login para continuar.';
       } else if (e.code === 'auth/weak-password') {
           msg = 'A senha deve ter no mínimo 6 caracteres e ser mais forte.';
       } else if (e.code === 'auth/invalid-email') {
           msg = 'O formato do e-mail é inválido.';
-      } else if (e.message?.includes('auth/email-already-in-use')) {
-          msg = 'Este e-mail já está sendo utilizado por outra conta.';
+      } else if (e.code === 'auth/too-many-requests') {
+          msg = 'Muitas tentativas seguidas. Aguarde alguns minutos e tente novamente.';
       }
       
       setError(msg);
@@ -281,8 +438,19 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin, onBack, initialMode = 'l
             setShowVerification(true);
         }
     } catch (e: any) {
-        console.error("Auth Error:", e);
         let msg = 'Ocorreu um erro ao processar sua solicitação.';
+        const expectedCodes = [
+            'auth/email-already-in-use',
+            'auth/weak-password',
+            'auth/invalid-email',
+            'auth/user-not-found',
+            'auth/wrong-password',
+            'auth/invalid-credential',
+            'auth/too-many-requests',
+        ];
+        if (!expectedCodes.includes(e?.code)) {
+            console.error("Auth Error:", e);
+        }
         
         if (e.code === 'auth/email-already-in-use') {
             msg = 'Este e-mail já está sendo utilizado por outra conta.';
@@ -291,7 +459,9 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin, onBack, initialMode = 'l
         } else if (e.code === 'auth/invalid-email') {
             msg = 'O formato do e-mail é inválido.';
         } else if (e.code === 'auth/user-not-found' || e.code === 'auth/wrong-password' || e.code === 'auth/invalid-credential') {
-            msg = 'E-mail ou senha incorretos.';
+            msg = 'E-mail ou senha incorretos. Confira seus dados ou use "Esqueceu sua senha?" para redefinir.';
+        } else if (e.code === 'auth/too-many-requests') {
+            msg = 'Muitas tentativas seguidas. Aguarde alguns minutos e tente novamente.';
         }
         
         setError(msg);
@@ -350,6 +520,255 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin, onBack, initialMode = 'l
                         <button onClick={() => window.location.reload()} className="w-full py-4 bg-[#020617] text-white rounded-xl font-bold shadow-xl">
                             {t('logout').toUpperCase()}
                         </button>
+                    </div>
+                ) : showForgotPassword ? (
+                    /* TOKEN-VERIFIED PASSWORD RECOVERY FLOW */
+                    <div className="space-y-5">
+                        <div className="flex items-center gap-3">
+                          <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center shadow-sm">
+                            {forgotStep === 'reset' || forgotStep === 'done' ? (
+                              <Lock className="w-6 h-6 text-emerald-600" />
+                            ) : (
+                              <KeyRound className="w-6 h-6" />
+                            )}
+                          </div>
+                          <div>
+                            <span className="text-[10px] font-black uppercase tracking-wider text-blue-600 bg-blue-50 px-2 py-0.5 rounded-md">
+                              Recuperação Segura
+                            </span>
+                            <h2 className="text-2xl font-black text-gray-900 tracking-tight">Recuperar Senha</h2>
+                          </div>
+                        </div>
+
+                        {/* Step indicator */}
+                        <div className="grid grid-cols-3 gap-2">
+                          <div className={`text-center py-2 px-1.5 rounded-xl text-[10px] font-black uppercase tracking-wide border transition-all ${
+                            forgotStep === 'email'
+                              ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                              : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          }`}>
+                            1. E-mail
+                          </div>
+                          <div className={`text-center py-2 px-1.5 rounded-xl text-[10px] font-black uppercase tracking-wide border transition-all ${
+                            forgotStep === 'token'
+                              ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                              : forgotStep === 'reset' || forgotStep === 'done'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : 'bg-gray-50 text-gray-400 border-gray-200'
+                          }`}>
+                            2. Token
+                          </div>
+                          <div className={`text-center py-2 px-1.5 rounded-xl text-[10px] font-black uppercase tracking-wide border transition-all ${
+                            forgotStep === 'reset'
+                              ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                              : forgotStep === 'done'
+                                ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
+                                : 'bg-gray-50 text-gray-400 border-gray-200'
+                          }`}>
+                            3. Senha
+                          </div>
+                        </div>
+
+                        {forgotMsg && (
+                          <div className="p-3.5 bg-emerald-50 text-emerald-700 text-xs font-bold rounded-xl border border-emerald-200 flex items-start gap-2">
+                            <CheckCircleIcon className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
+                            <span>{forgotMsg}</span>
+                          </div>
+                        )}
+
+                        {forgotErr && (
+                          <div className="p-3.5 bg-red-50 text-red-600 text-xs font-bold rounded-xl border border-red-100 flex items-start gap-2">
+                            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                            <span>{forgotErr}</span>
+                          </div>
+                        )}
+
+                        {forgotStep === 'email' && (
+                          <form onSubmit={handleSendForgotToken} className="space-y-4">
+                            <p className="text-xs text-gray-500 font-medium leading-relaxed">
+                              Informe o e-mail da sua conta. Enviaremos um token de 6 dígitos para confirmar sua identidade antes de liberar a recuperação de senha.
+                            </p>
+                            <div>
+                              <label className="block text-xs font-bold text-gray-500 uppercase mb-1 ml-1">
+                                E-mail da Conta
+                              </label>
+                              <input
+                                type="email"
+                                value={forgotEmail}
+                                onChange={(e) => {
+                                  setForgotEmail(e.target.value);
+                                  setForgotErr('');
+                                }}
+                                required
+                                autoFocus
+                                placeholder="exemplo@email.com"
+                                className={inputClasses}
+                              />
+                            </div>
+                            <button
+                              type="submit"
+                              disabled={forgotBusy}
+                              className="w-full py-4 bg-[#020617] hover:bg-black text-white rounded-xl font-black text-sm shadow-xl transition-all disabled:opacity-50 active:scale-95 cursor-pointer flex items-center justify-center gap-2"
+                            >
+                              {forgotBusy ? (
+                                <>
+                                  <RefreshCw className="w-4 h-4 animate-spin" />
+                                  <span>ENVIANDO TOKEN...</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Mail className="w-4 h-4" />
+                                  <span>ENVIAR TOKEN DE VERIFICAÇÃO</span>
+                                </>
+                              )}
+                            </button>
+                          </form>
+                        )}
+
+                        {forgotStep === 'token' && (
+                          <form onSubmit={handleVerifyForgotToken} className="space-y-4">
+                            <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 text-xs text-slate-600 flex items-center gap-2">
+                              <Mail className="w-4 h-4 text-blue-600 shrink-0" />
+                              <span className="truncate">
+                                Código enviado para <strong className="text-slate-900">{forgotEmail}</strong>
+                              </span>
+                            </div>
+                            <div>
+                              <label className="block text-xs font-bold text-gray-500 uppercase mb-1.5 ml-1">
+                                Token de 6 dígitos
+                              </label>
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                maxLength={6}
+                                value={forgotToken}
+                                onChange={(e) => {
+                                  setForgotToken(e.target.value.replace(/\D/g, ''));
+                                  setForgotErr('');
+                                }}
+                                autoFocus
+                                placeholder="000000"
+                                className="w-full px-4 py-3.5 rounded-xl border-2 border-blue-400/80 text-center tracking-[0.6em] font-mono font-black text-2xl !bg-white !text-gray-900 outline-none focus:ring-4 focus:ring-blue-100 shadow-sm"
+                              />
+                              <div className="flex justify-between text-[11px] text-gray-400 mt-1 px-1">
+                                <span>{forgotToken.length}/6 dígitos</span>
+                                <span>Válido por 10 minutos</span>
+                              </div>
+                            </div>
+                            <button
+                              type="submit"
+                              disabled={forgotBusy || forgotToken.length !== 6}
+                              className="w-full py-4 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-black text-sm shadow-xl shadow-blue-600/20 transition-all disabled:opacity-50 active:scale-95 cursor-pointer flex items-center justify-center gap-2"
+                            >
+                              {forgotBusy ? (
+                                <>
+                                  <RefreshCw className="w-4 h-4 animate-spin" />
+                                  <span>VALIDANDO TOKEN...</span>
+                                </>
+                              ) : (
+                                <>
+                                  <ShieldCheck className="w-5 h-5" />
+                                  <span>VALIDAR TOKEN</span>
+                                </>
+                              )}
+                            </button>
+                            <div className="flex items-center justify-between pt-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setForgotStep('email');
+                                  setForgotToken('');
+                                  setForgotMsg('');
+                                  setForgotErr('');
+                                }}
+                                className="text-xs text-gray-500 hover:text-gray-800 font-bold flex items-center gap-1 cursor-pointer"
+                              >
+                                <ArrowLeft className="w-3.5 h-3.5" />
+                                <span>Trocar e-mail</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={forgotBusy || forgotCountdown > 0}
+                                onClick={() => handleSendForgotToken()}
+                                className={`text-xs font-bold flex items-center gap-1 ${
+                                  forgotBusy || forgotCountdown > 0
+                                    ? 'text-gray-400 cursor-not-allowed'
+                                    : 'text-blue-600 hover:text-blue-700 cursor-pointer'
+                                }`}
+                              >
+                                <RefreshCw className="w-3.5 h-3.5" />
+                                <span>
+                                  {forgotCountdown > 0 ? `Reenviar (${forgotCountdown}s)` : 'Reenviar token'}
+                                </span>
+                              </button>
+                            </div>
+                          </form>
+                        )}
+
+                        {forgotStep === 'reset' && (
+                          <div className="space-y-4">
+                            <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 space-y-2">
+                              <div className="flex items-center gap-2 text-emerald-800 font-black text-sm">
+                                <CheckCircleIcon className="w-5 h-5 text-emerald-600" />
+                                <span>Identidade confirmada!</span>
+                              </div>
+                              <p className="text-xs text-emerald-700 leading-relaxed">
+                                Seu e-mail <strong>{forgotEmail}</strong> foi validado com sucesso. Clique no botão abaixo para receber o link seguro de redefinição de senha.
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={forgotBusy}
+                              onClick={handleConfirmPasswordReset}
+                              className="w-full py-4 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl font-black text-sm shadow-xl shadow-emerald-600/20 transition-all disabled:opacity-50 active:scale-95 cursor-pointer flex items-center justify-center gap-2"
+                            >
+                              {forgotBusy ? (
+                                <>
+                                  <RefreshCw className="w-4 h-4 animate-spin" />
+                                  <span>ENVIANDO LINK DE REDEFINIÇÃO...</span>
+                                </>
+                              ) : (
+                                <>
+                                  <KeyRound className="w-4 h-4" />
+                                  <span>ENVIAR LINK PARA REDEFINIR SENHA</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        )}
+
+                        {forgotStep === 'done' && (
+                          <div className="space-y-4 text-center py-2">
+                            <div className="flex justify-center">
+                              <div className="w-16 h-16 rounded-full bg-emerald-100 flex items-center justify-center">
+                                <CheckCircleIcon className="w-9 h-9 text-emerald-600" />
+                              </div>
+                            </div>
+                            <p className="text-sm text-gray-600 font-medium leading-relaxed">
+                              Acesse sua caixa de entrada em <strong className="text-gray-900">{forgotEmail}</strong> (verifique também spam/lixo eletrônico) e clique no link recebido para criar sua nova senha.
+                            </p>
+                            <button
+                              type="button"
+                              onClick={closeForgotPassword}
+                              className="w-full py-4 bg-[#020617] hover:bg-black text-white rounded-xl font-black text-sm shadow-xl transition-all active:scale-95 cursor-pointer"
+                            >
+                              VOLTAR PARA O LOGIN
+                            </button>
+                          </div>
+                        )}
+
+                        {forgotStep !== 'done' && (
+                          <div className="text-center pt-2 border-t border-gray-100">
+                            <button
+                              type="button"
+                              onClick={closeForgotPassword}
+                              className="text-xs text-gray-500 hover:text-gray-800 font-bold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <ArrowLeft className="w-3.5 h-3.5" />
+                              <span>Voltar para o login</span>
+                            </button>
+                          </div>
+                        )}
                     </div>
                 ) : showVerification ? (
                     /* SECURITY VERIFICATION STEP WITH GENERATED CODE */
@@ -711,7 +1130,7 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin, onBack, initialMode = 'l
 
                             {isLoginMode && (
                                 <div className="text-center">
-                                    <button type="button" onClick={handleForgotPassword} disabled={isResetting} className="text-xs text-blue-600 font-bold hover:underline">
+                                    <button type="button" onClick={openForgotPassword} disabled={isResetting} className="text-xs text-blue-600 font-bold hover:underline cursor-pointer">
                                         Esqueceu sua senha?
                                     </button>
                                 </div>

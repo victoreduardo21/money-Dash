@@ -1,5 +1,5 @@
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Sidebar from './components/Sidebar';
 import Header from './components/Header';
 import { TourGuide } from './components/TourGuide';
@@ -83,6 +83,8 @@ const App: React.FC = () => {
   const [isInstallAppModalOpen, setIsInstallAppModalOpen] = useState(false);
   const [customCategories, setCustomCategories] = useState<string[]>(() => loadLocalCustomCategories());
   const [categoryRenames, setCategoryRenames] = useState<Record<string, string>>(() => loadLocalCategoryRenames());
+  const currentUserRef = useRef<User | null>(null);
+  currentUserRef.current = currentUser;
 
   // Auto-start onboarding tour for new users on log in
   useEffect(() => {
@@ -339,11 +341,34 @@ const App: React.FC = () => {
         snap.docChanges().forEach((change) => {
           if (change.type === 'added') {
             const data = change.doc.data();
+            const title = data.title || 'Novo Alerta do Sistema';
+            const message = data.message || '';
+
             if (isPushNotificationEnabled()) {
-              showLocalPushNotification(data.title || 'Novo Alerta do Sistema', {
-                body: data.message || '',
+              showLocalPushNotification(title, {
+                body: message,
                 tag: `gts-sys-${change.doc.id}`,
               });
+            }
+
+            const userSnapshot = currentUserRef.current;
+            if (userSnapshot?.email && userSnapshot.emailNotifications !== false) {
+              const sentKey = 'gts_sys_notif_email_ids_v1';
+              const sentIds = getAlreadySentToday(sentKey);
+              if (!sentIds.includes(change.doc.id)) {
+                markSentToday(sentKey, [change.doc.id]);
+                fetch('/api/email/send-notification', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    email: userSnapshot.email,
+                    name: userSnapshot.name,
+                    title,
+                    message,
+                    language: userSnapshot.language || 'pt-BR',
+                  }),
+                }).catch(() => {});
+              }
             }
           }
         });

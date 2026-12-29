@@ -155,15 +155,38 @@ const Admin: React.FC<AdminProps> = ({ token }) => {
         }
         setIsSending(true);
         try {
+            const titleVal = msgTitle.trim();
+            const bodyVal = msgBody.trim();
             await api.createNotification({
-                title: msgTitle.trim(),
-                message: msgBody.trim(),
+                title: titleVal,
+                message: bodyVal,
                 userId: msgTarget,
                 createdAt: new Date().toISOString()
             }, token);
+
+            // Mirror notification to recipient email(s) via SMTP
+            const recipients = msgTarget === 'all'
+                ? users.filter(u => u.email && u.emailNotifications !== false)
+                : users.filter(u => u.id === msgTarget && u.email);
+            Promise.allSettled(
+                recipients.slice(0, 50).map(u =>
+                    fetch('/api/email/send-notification', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            email: u.email,
+                            name: u.name,
+                            title: titleVal,
+                            message: bodyVal,
+                            language: u.language || 'pt-BR',
+                        }),
+                    })
+                )
+            ).catch(() => {});
+
             setMsgTitle('');
             setMsgBody('');
-            setAdminToast({ message: "Mensagem enviada com sucesso!", type: 'success' });
+            setAdminToast({ message: "Mensagem enviada no app e por e-mail com sucesso!", type: 'success' });
         } catch (error) {
             console.error("Erro ao enviar comunicado:", error);
             setAdminToast({ message: "Erro ao enviar comunicado.", type: 'error' });
@@ -176,12 +199,28 @@ const Admin: React.FC<AdminProps> = ({ token }) => {
         if (!quickMsg.trim() || !selectedUser) return;
         setIsSendingQuick(true);
         try {
+            const bodyVal = quickMsg.trim();
             await api.createNotification({
                 title: "Mensagem Direta",
-                message: quickMsg.trim(),
+                message: bodyVal,
                 userId: selectedUser.id!,
                 createdAt: new Date().toISOString()
             }, token);
+
+            if (selectedUser.email) {
+                fetch('/api/email/send-notification', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        email: selectedUser.email,
+                        name: selectedUser.name,
+                        title: "Mensagem Direta",
+                        message: bodyVal,
+                        language: selectedUser.language || 'pt-BR',
+                    }),
+                }).catch(() => {});
+            }
+
             setQuickMsg('');
             setAdminToast({ message: `Mensagem enviada para ${selectedUser.name}!`, type: 'success' });
         } catch (error) {
